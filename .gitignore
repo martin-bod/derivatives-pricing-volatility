@@ -37,3 +37,6 @@ env/
 *.egg-info/
 build/
 dist/
+
+# Market data snapshots (Yahoo Finance data must not be redistributed)
+00_Data/raw/
