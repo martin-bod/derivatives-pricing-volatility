@@ -3,9 +3,9 @@
 ## Installation rapide
 
 ```bash
-cd /Users/martinbodrais/Documents/Projects/Python/QUANT_RESEARCH
-source /Users/martinbodrais/venvs/quant_research/bin/activate
-python run_gui.py
+# depuis la racine du projet
+source ~/venvs/quant_research/bin/activate
+python run_gui_Vanilla_Options.py
 ```
 
 ## Utilisation rapide
@@ -87,7 +87,7 @@ src/quant_research/
 └── gui/
     └── option_pricing_gui.py ← GUI principale
 
-run_gui.py                    ← Lance l'app
+run_gui_Vanilla_Options.py    ← Lance l'app
 GUI_README.md                 ← Doc complète
 IMPLEMENTATION_SUMMARY.md     ← Détails techniques
 ```

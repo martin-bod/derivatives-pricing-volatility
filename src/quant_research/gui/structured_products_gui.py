@@ -1,4 +1,4 @@
-"""Pricing and risk GUI for barrier and digital options."""
+"""Pricing and risk GUI for barriers, digitals, reverse convertibles and autocallables."""
 
 from __future__ import annotations
 
@@ -10,6 +10,14 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from quant_research.pricing.autocallable_models import (
+    athena,
+    fair_coupon,
+    note_mc,
+    note_pde,
+    phoenix,
+    reverse_convertible,
+)
 from quant_research.pricing.barrier_models import (
     BARRIER_TYPES,
     LocalVolSurface,
@@ -47,6 +55,19 @@ UNITS = {
     "rho": (0.01, "per 1% of rate"),
 }
 
+# Notes: value in % of the notional, spot in % of the initial level.
+NOTE_UNITS = {
+    "price": (100.0, "% of notional"),
+    "delta": (1.0, "per 1% of spot"),
+    "gamma": (0.01, "delta per 1% of spot"),
+    "vega": (1.0, "per vol point"),
+    "theta": (100.0 / 365.0, "per calendar day"),
+    "rho": (1.0, "per 1% of rate"),
+    "credit": (1.0, "per 1% of issuer spread"),
+}
+NOTE_PRODUCTS = ("Reverse convertible", "Athena (autocall)", "Phoenix (autocall)")
+PROTECTIONS = {"At maturity only": "maturity", "Continuous": "continuous"}
+
 MARKET_FIELDS = [
     ("Spot", "spot", "100"),
     ("Strike K", "strike", "100"),
@@ -74,6 +95,16 @@ A cash digital is the limit of a narrow call (or put) spread. Delta and gamma ex
 With a skew, the digital is not worth Q exp(-rT) N(d2): a term vega(vanilla) times the slope of the smile appears. A negative skew raises the digital call and lowers the digital put.
 The "conservative" spread over-replicates the payoff: it is the price a seller would book.
 
+REVERSE CONVERTIBLES & AUTOCALLABLES
+
+All levels are in % of the initial fixing, prices in % of the notional, coupons per year. One underlying only: no worst-of.
+Reverse convertible: guaranteed coupons, the investor sells a put to the issuer. Barrier = 100% gives the plain version.
+Athena: coupons accumulate and are paid only when the note is called. Phoenix: coupons are paid during the life if the underlying is above the coupon barrier; with memory, missed coupons are caught up.
+At maturity, if never called: 100%, or S_T / S_0 if the protection barrier is breached.
+Price and Greeks: finite differences. Call and loss probabilities: Monte Carlo on the same model. These probabilities are risk-neutral, not forecasts.
+Issuer spread: every flow is discounted at rate + spread, because the note is a debt of the issuer. Fair coupon: the coupon that makes the note worth 100% minus the seller's margin.
+With a skew, the local volatility model is used. It is known to flatten the future smile, which matters for autocallables: the price is a reference, not a quote.
+
 GREEKS
 
 Vega is per volatility point, theta per calendar day, rho per 1% of rate.
@@ -84,6 +115,8 @@ Vega moves the whole volatility level (Heston: initial and long-run volatility t
 
 class _ProductTab(ttk.Frame):
     """Inputs on the left, results and charts on the right."""
+
+    units = UNITS
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -174,16 +207,15 @@ class _ProductTab(ttk.Frame):
         self.result_text.insert(tk.END, content)
         self.result_text.config(state=tk.DISABLED)
 
-    @staticmethod
-    def _greeks_lines(greeks):
+    def _greeks_lines(self, greeks):
         return "\n".join(f"{name.capitalize():<7}{greeks[name] * factor:>12.6f}  {unit}"
-                         for name, (factor, unit) in UNITS.items() if name != "price")
+                         for name, (factor, unit) in self.units.items() if name != "price")
 
     def _plot_greeks(self, curves, verticals):
         """``curves`` is a list of (label, style dict, spots, greeks dict)."""
         self.greeks_figure.clear()
         axes = self.greeks_figure.subplots(2, 3)
-        for ax, (name, (factor, unit)) in zip(axes.flat, UNITS.items()):
+        for ax, (name, (factor, unit)) in zip(axes.flat, self.units.items()):
             for label, style, spots, greeks in curves:
                 ax.plot(spots, np.asarray(greeks[name]) * factor, label=label, **style)
             for x, color, dash in verticals:
@@ -402,15 +434,168 @@ class DigitalTab(_ProductTab):
         self.payoff_canvas.draw_idle()
 
 
+class NoteTab(_ProductTab):
+    """Reverse convertible, Athena and Phoenix on a single underlying."""
+
+    units = NOTE_UNITS
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.result_text.config(height=15)
+        self.outcome_figure, self.outcome_canvas = self._chart("Scenarios (risk-neutral)")
+        boxes = self._choices("Contract", [
+            ("Product", "product", NOTE_PRODUCTS),
+            ("Barrier observed", "monitoring", tuple(PROTECTIONS)),
+        ])
+        boxes["product"].bind("<<ComboboxSelected>>", lambda _event: self._refresh_groups())
+        self._group("Terms (levels in % of initial)", [
+            ("Maturity (years)", "maturity", "5"), ("Observations per year", "frequency", "1"),
+            ("Coupon (% per year)", "coupon", "8"), ("Protection barrier", "barrier", "60")])
+        self.autocall_group = self._group("Autocall", [
+            ("Autocall trigger", "trigger", "100"), ("Step-down per year", "step_down", "0"),
+            ("First call (years)", "first_call", "1")])
+        self.phoenix_group = self._group("Phoenix coupon", [("Coupon barrier", "coupon_barrier", "70")])
+        self.memory = tk.BooleanVar(value=True)
+        ttk.Checkbutton(self.phoenix_group, text="Memory", variable=self.memory).grid(
+            row=1, column=0, sticky=tk.W, padx=6, pady=3)
+        self._group("Market", [
+            ("Spot (% of initial)", "spot", "100"), ("Volatility (ATM)", "volatility", "0.22"),
+            ("Skew (dσ/dlnK), 0 = flat", "skew", "-0.15"), ("Risk-free rate", "risk_free_rate", "0.03"),
+            ("Dividend yield", "dividend_yield", "0.02"), ("Issuer spread", "issuer_spread", "0.01"),
+            ("Seller margin (%)", "margin", "2")])
+        self._action()
+        self.vars["product"].set(NOTE_PRODUCTS[1])
+        self._refresh_groups()
+
+    def _refresh_groups(self):
+        product = self.vars["product"].get()
+        # Re-packed after the terms, in order.
+        anchor = self.autocall_group.master.winfo_children()[1]
+        self.autocall_group.pack_forget()
+        self.phoenix_group.pack_forget()
+        if product != NOTE_PRODUCTS[0]:
+            self.autocall_group.pack(fill=tk.X, pady=(0, 8), after=anchor)
+        if product == NOTE_PRODUCTS[2]:
+            self.phoenix_group.pack(fill=tk.X, pady=(0, 8), after=self.autocall_group)
+
+    def read(self):
+        product = self.vars["product"].get()
+        terms = self._numbers("maturity", "frequency", "coupon", "barrier")
+        if terms["frequency"] < 1 or terms["frequency"] != int(terms["frequency"]):
+            raise ValueError("Observations per year must be a whole number, 1 or more.")
+        if terms["maturity"] * terms["frequency"] > 60:
+            raise ValueError("Use at most 60 observation dates.")
+        kwargs = dict(maturity=terms["maturity"], coupon=terms["coupon"] / 100, barrier=terms["barrier"] / 100,
+                      monitoring=PROTECTIONS[self.vars["monitoring"].get()], frequency=int(terms["frequency"]))
+        if product == NOTE_PRODUCTS[0]:
+            note = reverse_convertible(**kwargs)
+        else:
+            call = self._numbers("trigger", "step_down", "first_call")
+            kwargs.update(trigger=call["trigger"] / 100, step_down=call["step_down"] / 100,
+                          first_call=call["first_call"])
+            if product == NOTE_PRODUCTS[1]:
+                note = athena(**kwargs)
+            else:
+                note = phoenix(**kwargs, memory=self.memory.get(),
+                               coupon_barrier=self._numbers("coupon_barrier")["coupon_barrier"] / 100)
+        market = self._numbers("spot", "volatility", "risk_free_rate", "dividend_yield", "issuer_spread")
+        market["spot"] /= 100
+        if market["spot"] <= 0 or market["volatility"] <= 0:
+            raise ValueError("Spot and volatility must be positive.")
+        extra = self._numbers("skew", "margin")
+        if extra["skew"]:
+            market["surface"] = LocalVolSurface(1.0, market["risk_free_rate"], market["dividend_yield"],
+                                                market["volatility"], extra["skew"])
+        return {"product": product, "note": note, "market": market, "frequency": terms["frequency"],
+                "target": 1 - extra["margin"] / 100}
+
+    def compute(self, inputs):
+        note, market = inputs["note"], inputs["market"]
+        grid_size = dict(space_steps=600, steps_per_year=50)
+        results = {"point": note_pde(note, greeks=True, **market, **grid_size),
+                   "mc": note_mc(note, n_paths=50_000, steps_per_year=50, **market)}
+        try:
+            # A new issue is struck today, hence spot = 100% of the initial level.
+            results["fair"] = fair_coupon(note, inputs["target"], **{**market, "spot": 1.0}, **grid_size)
+        except ValueError as exc:
+            results["fair"] = str(exc)
+        grid = np.linspace(min(0.4, 0.8 * note.protection_barrier), 1.5, 221)
+        results["grid"] = 100 * grid
+        results["profile"] = note_pde(note, greeks=True, **{**market, "spot": grid}, **grid_size)
+        return results
+
+    def show(self, inputs, results):
+        note, mc = inputs["note"], results["mc"]
+        spot, price = 100 * inputs["market"]["spot"], 100 * results["point"]["price"]
+        never_called = 1 - mc["call_probability"].sum()
+        model = "Local volatility (skew)" if "surface" in inputs["market"] else "Flat volatility"
+        fair = results["fair"]
+        if not isinstance(fair, str):
+            fair = f"{100 * fair * inputs['frequency']:.2f}% per year for a value of {100 * inputs['target']:g}% at issue"
+        loss = mc["average_redemption_if_loss"]
+        lines = [f"{inputs['product'].upper()}   T={note.maturity:g}y  coupon={100 * note.coupon * inputs['frequency']:g}%"
+                 f"  barrier={100 * note.protection_barrier:g}%", f"{model} / PDE", "",
+                 f"Price  {price:>12.4f}  % of notional   (Monte Carlo {100 * mc['price']:.3f}"
+                 f" ± {196 * mc['standard_error']:.3f})",
+                 self._greeks_lines(results["point"]), "", f"Fair coupon: {fair}",
+                 f"Expected life {mc['expected_life']:.2f}y | never called {never_called:.1%} | "
+                 f"capital loss {mc['loss_probability']:.1%}"
+                 + ("" if np.isnan(loss) else f" (then repaid {100 * loss:.1f}% on average)")]
+        self._write("\n".join(lines))
+
+        levels = {100 * note.protection_barrier: "tab:red"}
+        levels.update({100 * x: "tab:green" for x in note.autocall_triggers if np.isfinite(x)})
+        self._plot_greeks([("note", dict(color="tab:blue", linewidth=2), results["grid"], results["profile"])],
+                          [(x, color, "--") for x, color in levels.items()] + [(spot, "black", "-.")])
+
+        self.payoff_figure.clear()
+        ax = self.payoff_figure.add_subplot(111)
+        final = np.linspace(0.2, 1.5, 1301)
+        coupon = note.coupon * (final >= note.coupon_barriers[-1])
+        performance = np.minimum(final / note.strike, 1.0)
+        called = final >= note.autocall_triggers[-1]
+        kept = np.where(called | (final >= note.protection_barrier), 1.0, performance) + coupon
+        if note.monitoring == "continuous":
+            ax.plot(100 * final, 100 * (np.where(called, 1.0, performance) + coupon), color="tab:red", linewidth=2,
+                    label="Barrier touched during life")
+            kept = np.where(final > note.protection_barrier, kept, np.nan)
+        ax.plot(100 * final, 100 * kept, color="tab:blue", linewidth=2,
+                label="Barrier never touched" if note.monitoring == "continuous" else "Note")
+        ax.plot(100 * final, 100 * final, color="gray", linestyle=":", label="Underlying")
+        ax.axvline(100 * note.protection_barrier, color="tab:red", linestyle="--", linewidth=1, label="Protection barrier")
+        ax.set(xlabel="Final level (% of initial)", ylabel="Paid at maturity (% of notional)",
+               title="If never called before maturity; catch-up of missed coupons not shown")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        self.payoff_canvas.draw_idle()
+
+        self.outcome_figure.clear()
+        left, right = self.outcome_figure.subplots(1, 2)
+        dates = [f"{t:g}" for t in note.times]
+        left.bar(dates, 100 * mc["call_probability"], color="tab:green", label="Called at this date")
+        left.bar(["no call,\n100%", "no call,\nloss"] if len(dates) <= 8 else ["no call, 100%", "no call, loss"], [100 * (never_called - mc["loss_probability"]), 100 * mc["loss_probability"]],
+                 color=["tab:blue", "tab:red"])
+        left.set(xlabel="Observation date (years)", ylabel="Probability (%)", title="How the note ends")
+        left.tick_params(axis="x", labelsize=8, rotation=90 if len(dates) > 8 else 0)
+        received = 100 * mc["total_received"]
+        right.hist(received, bins=50, weights=np.full(received.size, 100 / received.size), color="tab:blue")
+        right.axvline(100, color="black", linestyle=":", linewidth=1)
+        right.set(xlabel="Total received (% of notional, undiscounted)", ylabel="Probability (%)", title="What the investor receives")
+        for ax in (left, right):
+            ax.grid(alpha=0.3)
+        self.outcome_canvas.draw_idle()
+
+
 class StructuredProductsGUI:
     def __init__(self, root):
         self.root = root
-        root.title("Barrier & Digital Options — Pricing & Greeks")
-        root.geometry("1320x860")
+        root.title("Structured Products — Pricing & Greeks")
+        root.geometry("1320x900")
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill=tk.BOTH, expand=True)
         self.barrier_tab = BarrierTab(self.notebook)
         self.digital_tab = DigitalTab(self.notebook)
+        self.note_tab = NoteTab(self.notebook)
         notes = ttk.Frame(self.notebook)
         text = tk.Text(notes, wrap=tk.WORD, font=("Helvetica", 14), padx=20, pady=15)
         text.insert("1.0", NOTES)
@@ -418,9 +603,11 @@ class StructuredProductsGUI:
         text.pack(fill=tk.BOTH, expand=True)
         self.notebook.add(self.barrier_tab, text="Barrier options")
         self.notebook.add(self.digital_tab, text="Digital options")
+        self.notebook.add(self.note_tab, text="Reverse convertibles & autocalls")
         self.notebook.add(notes, text="Model notes")
         self.barrier_tab.calculate()
         self.digital_tab.calculate()
+        self.note_tab.calculate()
 
 
 def main():
