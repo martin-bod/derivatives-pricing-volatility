@@ -52,3 +52,6 @@ The project uses a dedicated Python virtual environment to manage dependencies a
 - Implement financial econometric models.
 - Build reusable Python tools for quantitative analysis.
 - Develop backtesting and portfolio management frameworks.
+
+The structured-products catalogue and payoff building blocks are documented
+in [`03_Structured_Products/README.md`](03_Structured_Products/README.md).
