@@ -1,57 +1,51 @@
-# Quant Research
+# Derivatives Pricing & Volatility
 
-A Python-based quantitative research environment focused on financial markets, derivatives pricing, statistical modelling and systematic strategies.
+Pricing, calibration, hedging and P&L explanation of equity derivatives in Python: reusable engines, desktop GUIs and step-by-step course notebooks (in French).
 
-## Research Areas
+## Contents
 
-- **Convertible Bonds** – Pricing, relative value analysis and arbitrage strategies.
-- **Structured Products** – Derivatives valuation and payoff modelling.
-- **Volatility Models** – Implied volatility, volatility surfaces and econometric models.
-- **Statistical Arbitrage** – Statistical modelling, signal research and backtesting.
-- **Commodities** – Quantitative analysis of energy and commodity markets.
-- **Portfolio Management** – Portfolio construction, risk analysis and optimisation.
-- **Execution** – Trading infrastructure and broker connectivity.
-
-## Technology Stack
-
-- Python
-- NumPy and Pandas
-- SciPy and Statsmodels
-- Scikit-learn
-- Matplotlib, Seaborn and Plotly
-- QuantLib
-- Jupyter
+| Section | Covered | In progress |
+|---|---|---|
+| [01 Vanilla Options](01_Vanilla_Options) | Black-Scholes, binomial and trinomial trees, Monte Carlo, Crank-Nicolson PDE, model comparison | Payoffs, Greeks and implied volatility notebooks |
+| [02 Convertible Bonds](02_Convertible_Bonds) | Binomial, trinomial and PDE pricing, model comparison | Greeks, arbitrage and relative value notebooks |
+| [03 Structured Products](03_Structured_Products) | Barrier and digital options: closed forms, PDE, Monte Carlo, Greeks, replication | Reverse convertibles, autocallables, multi-asset products |
+| [04 Volatility Models](04_Volatility_Models) | Implied volatility surface, GARCH, SABR, Merton, Heston, Bates, Dupire local volatility, local-stochastic volatility | – |
+| 05 Hedging and P&L | Engines for dynamic delta hedging and P&L attribution of convertible bonds | Notebooks and GUI |
 
 ## Project Structure
 
-QUANT_RESEARCH/
-├── 00_Data/
-├── 01_Convertible_Bonds/
-├── 02_Structured_Products/
-├── 03_Volatility_Models/
-├── 04_Statistical_Arbitrage/
-├── 05_Commodities/
-├── 06_Portfolio_Management/
-├── 07_IBKR_Execution/
-├── src/
-│   └── quant_research/
-├── tests/
-├── notebooks/
-├── docs/
-├── README.md
-└── .gitignore
+```
+├── 01_Vanilla_Options/       course notebooks
+├── 02_Convertible_Bonds/
+├── 03_Structured_Products/
+├── 04_Volatility_Models/
+├── src/quant_research/       Python package
+│   ├── pricing/              pricing engines
+│   ├── models/volatility/    volatility models and calibration
+│   ├── portfolio/            hedging and P&L attribution
+│   ├── data/                 Yahoo Finance data
+│   └── gui/                  desktop interfaces
+├── tests/                    unit tests, with QuantLib cross-checks
+└── run_*.py                  GUI launchers
+```
+
+## Graphical Interfaces
+
+| Command | Interface |
+|---|---|
+| `python run_gui_Vanilla_Options.py` | Vanilla options |
+| `python run_cb_gui.py` | Convertible bonds |
+| `python run_gui_Structured_Products.py` | Barrier and digital options |
+| `python run_gui_Volatility_Models.py` | Smile calibration, volatility surface, Merton on past returns, GARCH |
+
+The `.app` files are macOS shortcuts to the same commands. They expect a Python environment in `~/venvs/quant_research`.
 
 ## Environment
 
-The project uses a dedicated Python virtual environment to manage dependencies and ensure reproducibility.
+The project requires Python 3.14 or later and uses a dedicated virtual environment. Dependencies are listed in `requirements.txt`, and the package itself is installed with `pip install -e .`. Run the tests with `pytest`.
 
-## Objectives
+Market data files are not included in the repository. They can be downloaded from Yahoo Finance in the volatility GUI.
 
-- Develop quantitative pricing and valuation models.
-- Research statistical and systematic trading strategies.
-- Implement financial econometric models.
-- Build reusable Python tools for quantitative analysis.
-- Develop backtesting and portfolio management frameworks.
+## Technology Stack
 
-The structured-products catalogue and payoff building blocks are documented
-in [`03_Structured_Products/README.md`](03_Structured_Products/README.md).
+Python, NumPy, pandas, SciPy, statsmodels, Matplotlib, Tkinter, QuantLib (validation), yfinance, Jupyter.
