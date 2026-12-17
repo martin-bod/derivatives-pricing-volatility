@@ -12,7 +12,7 @@ python -m pip install -e .
 ## Lancement
 
 ```bash
-python run_gui.py
+python run_gui_Vanilla_Options.py
 ```
 
 Ou directement :
@@ -108,7 +108,7 @@ python -m quant_research.gui.option_pricing_gui
 1. Allez à l'onglet "Model Comparison"
 2. Remplissez les mêmes paramètres
 3. Cliquez "Compare Models"
-4. Observez les différences entre les trois modèles
+4. Observez les différences entre les cinq modèles
 
 ### Analyser la convergence
 1. Allez à l'onglet "Convergence Analysis"
