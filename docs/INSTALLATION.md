@@ -39,7 +39,7 @@ They are not signed by a registered developer. If macOS refuses to open one, go 
 
 Yahoo Finance data cannot be redistributed, so the repository contains none. The applications download what they need into `00_Data/raw`:
 
-- **Volatility Models**: type a ticker and press *Download from Yahoo*.
+- **Volatility Models**: choose a stock in the list of a tab.
 - **Structured Products**: choose a stock in the list; its options are downloaded at the first calculation.
 - **Hedging & P&L**: prices are downloaded when you choose a past period.
 

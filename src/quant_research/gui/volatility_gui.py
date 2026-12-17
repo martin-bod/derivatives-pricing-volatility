@@ -12,11 +12,9 @@ import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from quant_research.data.loaders.stock_market import DATA, StockMarket, price_history
-from quant_research.data.providers.yfinance_options import (
-    download_option_chain, load_option_snapshot, save_snapshot,
-)
-from quant_research.gui.volatility_tabs import ModelLab, ModelPricing
+from quant_research.data.loaders.stock_market import DATA, latest_quotes, price_history, recent_closes
+from quant_research.data.providers.yfinance_options import load_option_snapshot
+from quant_research.gui.volatility_tabs import TICKERS, ModelLab, ModelPricing, StockBar
 from quant_research.models.volatility.fourier import MODELS, calibrate, fit_errors
 from quant_research.models.volatility.garch import fit_garch
 from quant_research.models.volatility.historical import (
@@ -31,7 +29,13 @@ from quant_research.models.volatility.sabr import calibrate_sabr
 COLORS = dict(zip([*MODELS, "SABR", "SSVI"],
                   ["tab:gray", "tab:orange", "tab:blue", "tab:red", "tab:green", "tab:purple"]))
 
-NOTES = """DATA
+DEFAULT = "SPY"  # opened at the start, if it has been downloaded before
+
+NOTES = """HOW TO USE IT
+Each tab has its own stock: choose one in the list and the tab loads its data, then calibrates what it needs. The other tabs do not change, so two stocks can be compared. The list contains the S&P 500 (SPY), ten large US stocks and any other ticker already downloaded.
+Today's quotes are used when they have already been downloaded, otherwise they are downloaded. If Yahoo has no usable quotes, the last good ones are used and the tab says so. "Refresh Yahoo data" forces a new download; "Open snapshot" reopens the quotes of a past day.
+
+DATA
 Option chains come from Yahoo Finance: free, delayed, and often without bids outside US market hours. Every download is saved in 00_Data/raw, so a session can be reopened later. Equity and ETF options (SPY, AAPL...) are American: their early-exercise premium is estimated with a binomial tree and removed, because the models are European. Index symbols starting with ^ are treated as European. The interest rate is the 13-week T-bill yield for every maturity.
 The forward of each maturity is implied by put-call parity, so it already contains the dividends expected by the market.
 
@@ -48,7 +52,7 @@ MODEL LAB
 Move the sliders to see what each parameter does to the smile at a short, a medium and a long maturity. Heston: rho tilts the smile, the vol of variance bends it, kappa decides how fast it flattens with maturity. Merton: jumps act mostly on short maturities.
 
 PRICING WITH THE MODELS
-The same product under models calibrated on the same quotes. Stock 1 is the ticker loaded at the top; add one or two others for a worst-of or a best-of. Correlated Monte Carlo, 100 steps per year; levels in % of the initial spot, no seller margin.
+The same product under models calibrated on the same quotes. Choose stock 1, and add one or two others for a worst-of or a best-of. Correlated Monte Carlo, 100 steps per year; levels in % of the initial spot, no seller margin.
 Local volatility and LSV reproduce the whole surface; the other models only approximate it, so part of the price gaps comes from the fit and the rest from the dynamics. Differences smaller than the Monte Carlo error mean nothing.
 LSV mixing: 0 is pure local volatility, 1 keeps the whole vol of variance of Heston.
 The correlation is that of the spot shocks. Random variances and independent jumps both reduce, sometimes strongly, the correlation actually observed on returns; "Stocks jump together" puts part of it back.
@@ -85,10 +89,6 @@ def analyse_options(chain: pd.DataFrame) -> dict:
     out["errors"]["SABR"] = sabr_errors
     if out["ssvi"] is not None:
         out["errors"]["SSVI"] = ssvi_errors
-        # What the pricing tab needs; the calibrated models are passed on, not refitted.
-        out["market"] = StockMarket(out["ticker"], pd.Timestamp(out["quote_time"]), out["spot"],
-                                    float(chain["rate"].iloc[0]), out["ssvi"], _rmse(ssvi_errors["error"]) / 100,
-                                    quotes=quotes, models=dict(out["models"]))
     return out
 
 
@@ -104,58 +104,51 @@ def _rmse(errors):
 
 
 class VolatilityGUI:
+    # Tab -> needs option quotes, needs past returns. "optional": used if available.
+    NEEDS = {"smile": (True, "optional"), "lab": (True, False), "surface": (True, False),
+             "merton": ("optional", True), "garch": ("optional", True)}
+
     def __init__(self, root):
-        self.root, self.results = root, None
+        self.root, self.results, self.bars = root, {}, {}
+        self._options, self._closes = {}, {}  # caches by ticker, used by the worker thread only
         self._executor = ThreadPoolExecutor(max_workers=1)
         root.title("Volatility Models — Smile, Surface & GARCH")
         root.geometry("1320x880")
+        downloaded = sorted({p.name.split("_options_")[0] for p in DATA.glob("*_options_*.csv")} - set(TICKERS.values()))
+        self.tickers = TICKERS | {ticker: ticker for ticker in downloaded}
 
-        bar = ttk.Frame(root)
-        bar.pack(fill=tk.X, padx=10, pady=8)
-        ttk.Label(bar, text="Ticker").pack(side=tk.LEFT)
-        self.ticker = tk.StringVar(value="SPY")
-        ttk.Entry(bar, textvariable=self.ticker, width=9).pack(side=tk.LEFT, padx=5)
-        ttk.Label(bar, text="Past returns").pack(side=tk.LEFT, padx=(8, 4))
-        self.years = tk.StringVar(value="5 years")
-        self.years_box = ttk.Combobox(bar, textvariable=self.years, state="readonly", width=8,
-                                      values=["2 years", "3 years", "5 years", "10 years"])
-        self.years_box.pack(side=tk.LEFT)
-        self.years_box.bind("<<ComboboxSelected>>", lambda _event: self.change_years())
-        self.buttons = [ttk.Button(bar, text="Download from Yahoo", command=self.download),
-                        ttk.Button(bar, text="Open snapshot…", command=self.open_snapshot)]
-        for button in self.buttons:
-            button.pack(side=tk.LEFT, padx=4)
-        self.status = ttk.Label(bar, text="")
-        self.status.pack(side=tk.LEFT, padx=12)
-
+        self.status = ttk.Label(root, text="")
+        self.status.pack(side=tk.BOTTOM, anchor=tk.W, padx=14, pady=(0, 8))
         self.tabs = ttk.Notebook(root)
-        self.tabs.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
+        self.tabs.pack(fill=tk.BOTH, expand=True, padx=10, pady=(8, 4))
         self._build_smile_tab()
-        self.lab = ModelLab(self.tabs, self._chart)
-        self.tabs.add(self.lab, text="Model lab")
+        frame = self._tab("Model lab", "lab")
+        self.lab = ModelLab(frame, self._chart)
+        self.lab.pack(fill=tk.BOTH, expand=True)
         self.pricing = ModelPricing(self.tabs, self._run, self._chart, self._textbox, self._write)
         self.tabs.add(self.pricing, text="Pricing with the models")
-        self.surface_figure, self.surface_canvas = self._chart(self._tab("Surface & local volatility"))
-        frame = self._tab("Merton on past returns")
+        self.surface_figure, self.surface_canvas = self._chart(self._tab("Surface & local volatility", "surface"))
+        frame = self._tab("Merton on past returns", "merton")
         self.merton_text = self._textbox(frame, 14)
         self.merton_figure, self.merton_canvas = self._chart(frame)
-        frame = self._tab("GARCH")
+        frame = self._tab("GARCH", "garch")
         self.garch_text = self._textbox(frame, 7)
         self.garch_figure, self.garch_canvas = self._chart(frame)
         notes = self._textbox(self._tab("Notes"), 40, font=("Helvetica", 14))
         self._write(notes, NOTES)
-
-        # The latest SPY snapshot if there is one, otherwise the latest of any ticker.
-        snapshots = sorted(DATA.glob("*_options_*.csv"), key=lambda p: (p.name.startswith("SPY_"), p.stat().st_mtime))
-        if snapshots:
-            self._open(snapshots[-1])
-        else:
-            self.status.config(text="Download a ticker to start.")
+        self._open_default()
 
     # -- widgets ------------------------------------------------------------
-    def _tab(self, title):
+    def _tab(self, title, key=None):
+        """New tab; with a ``key``, it gets its own choice of stock."""
         frame = ttk.Frame(self.tabs)
         self.tabs.add(frame, text=title)
+        if key is not None:
+            options, returns = self.NEEDS[key]
+            self.bars[key] = StockBar(
+                frame, self.tickers, lambda **how: self.load(key, **how), years=returns is True,
+                snapshots=(lambda: self.open_snapshot(key)) if options is True else None)
+            self.bars[key].pack(fill=tk.X, pady=6)
         return frame
 
     @staticmethod
@@ -179,9 +172,9 @@ class VolatilityGUI:
         box.config(state=tk.DISABLED)
 
     def _build_smile_tab(self):
-        frame = self._tab("Smile & calibration")
+        frame = self._tab("Smile & calibration", "smile")
         controls = ttk.Frame(frame)
-        controls.pack(fill=tk.X, pady=6)
+        controls.pack(fill=tk.X, pady=(0, 6))
         ttk.Label(controls, text="Expiry").pack(side=tk.LEFT, padx=(4, 4))
         self.expiry = tk.StringVar()
         self.expiry_box = ttk.Combobox(controls, textvariable=self.expiry, state="readonly", width=24)
@@ -195,109 +188,121 @@ class VolatilityGUI:
         self.smile_figure, self.smile_canvas = self._chart(frame)
 
     # -- loading ------------------------------------------------------------
-    def download(self):
-        ticker = self.ticker.get().strip().upper()
-        if not ticker:
-            messagebox.showerror("Invalid input", "Enter a ticker.")
-            return
-        years = self._years()
+    def load(self, key, refresh=False, path=None):
+        """Load the stock chosen in a tab, compute what the tab needs and draw it."""
+        bar = self.bars[key]
+        ticker, years = bar.ticker, bar.years
+        message = f"Calibrating {path.name}…" if path else f"Loading {ticker} and computing…"
+        self._run(lambda: self._collect(key, ticker, years, refresh, path), message, lambda r: self.show(key, r),
+                  failed=lambda: self._restore(key))
 
-        def work():
-            result = {"ticker": ticker, "closes": price_history(ticker, allow_download=True)}
-            result |= analyse_returns(result["closes"], years)
-            try:
-                chain = download_option_chain(ticker)
-                result |= analyse_options(chain)
-                # Saved only once the quotes have proved usable.
-                day = chain["quote_time"].iloc[0][:10]
-                save_snapshot(chain, DATA / f"{ticker.replace('^', '')}_options_{day}.csv")
-            except ValueError as exc:
-                result["options_error"] = str(exc)  # past returns are still usable
-            return result
-
-        self._run(work, f"Downloading {ticker} and calibrating…")
-
-    def open_snapshot(self):
+    def open_snapshot(self, key):
         path = filedialog.askopenfilename(initialdir=DATA, filetypes=[("Option snapshots", "*_options_*.csv")])
         if path:
-            self._open(Path(path))
+            self.load(key, path=Path(path))
 
-    def _years(self):
-        return int(self.years.get().split()[0])
+    def _collect(self, key, ticker, years, refresh=False, path=None):
+        """Runs in the worker thread. What a tab finds optional may be missing from the result."""
+        options, returns = self.NEEDS[key]
+        out = {"years": years, "warning": ""}
+        try:
+            if path is not None:
+                out |= analyse_options(load_option_snapshot(path))
+                ticker = out["ticker"]
+            else:
+                if refresh or ticker not in self._options:
+                    self._options[ticker] = latest_quotes(ticker, analyse_options, refresh, DATA)
+                result, warning = self._options[ticker]
+                out |= result | {"warning": "Yahoo has no usable quotes now, older ones used" if warning else ""}
+        except Exception:
+            if options is True:
+                raise
+            out["warning"] = "no usable option quotes"
+        out["ticker"] = ticker
+        if returns:
+            try:
+                if refresh or ticker not in self._closes:
+                    self._closes[ticker] = recent_closes(ticker, DATA)
+                out |= analyse_returns(self._closes[ticker], years)
+            except Exception:
+                if returns is True:
+                    raise
+        return out
 
-    def change_years(self):
-        previous, years = self.results, self._years()
-        if previous is not None and previous["closes"] is not None:
-            self._run(lambda: previous | analyse_returns(previous["closes"], years), "Estimating on past returns…")
-
-    def _open(self, path):
-        years = self._years()
+    def _open_default(self):
+        """Fill every tab with the last local data, without any download."""
+        snapshots = sorted(DATA.glob(f"{DEFAULT}_options_*.csv"))
+        if not snapshots:
+            self.status.config(text="Choose a stock in a tab to download its data.")
+            return
 
         def work():
-            chain = load_option_snapshot(path)
-            closes = price_history(chain["ticker"].iloc[0], allow_download=False)
-            result = analyse_options(chain) | {"closes": closes}
-            return result if closes is None else result | analyse_returns(closes, years)
+            closes = price_history(DEFAULT, False, DATA)
+            result = {"years": 5, "warning": ""} | analyse_options(load_option_snapshot(snapshots[-1]))
+            return result if closes is None else result | analyse_returns(closes, 5)
 
-        self._run(work, f"Calibrating {path.name}…")
+        def show(result):
+            for key, (_, returns) in self.NEEDS.items():
+                if returns is not True or "garch" in result:
+                    self.show(key, result)
 
-    def _run(self, work, message, done=None):
-        """Run ``work`` in the thread; ``done(result)`` replaces the normal display."""
-        for button in (*self.buttons, self.pricing.button):
-            button.config(state=tk.DISABLED)
-        self.years_box.config(state=tk.DISABLED)
+        self._run(work, f"Calibrating {snapshots[-1].name}…", show)
+
+    def _run(self, work, message, done, failed=None):
+        """Run ``work`` in the thread, then ``done(result)`` here, or ``failed()`` after an error."""
+        self._enable(False)
         self.status.config(text=message)
-        self._poll(self._executor.submit(work), done)
+        self._poll(self._executor.submit(work), done, failed)
 
-    def _poll(self, future, done):
+    def _enable(self, enabled):
+        for bar in self.bars.values():
+            bar.enable(enabled)
+        for button in (self.pricing.button, self.pricing.refresh):
+            button.config(state=tk.NORMAL if enabled else tk.DISABLED)
+
+    def _poll(self, future, done, failed):
         if not future.done():
-            self.root.after(80, self._poll, future, done)
+            self.root.after(80, self._poll, future, done, failed)
             return
-        for button in (*self.buttons, self.pricing.button):
-            button.config(state=tk.NORMAL)
-        self.years_box.config(state="readonly")
+        self._enable(True)
+        self.status.config(text="")
         try:
             result = future.result()
         except Exception as exc:
-            self.status.config(text="")
+            if failed is not None:
+                failed()
             messagebox.showerror("Volatility models", str(exc))
             return
-        if done is not None:
-            self.status.config(text="")
-            done(result)
-            return
-        self.results = result
-        self.show()
+        done(result)
+
+    def _restore(self, key):
+        """After an error, the list shows again the stock that is on screen."""
+        if key in self.results:
+            self.bars[key].display(self.results[key]["ticker"], self.results[key]["years"])
+        else:
+            self.bars[key].stock.set("")
 
     # -- display ------------------------------------------------------------
-    def show(self):
-        r = self.results
-        self.ticker.set(r["ticker"])
-        self._draw_merton()
-        self._draw_garch()
-        self.pricing.load(r.get("market"))
-        if "options_error" in r:
-            self.lab.clear()
-            self.status.config(text=f"{r['ticker']}: past returns only, no usable option quotes")
-            self.expiry_box.config(values=[])
-            self.expiry.set("")
-            self._write(self.smile_text, r["options_error"])
-            for figure, canvas in ((self.smile_figure, self.smile_canvas), (self.surface_figure, self.surface_canvas)):
-                figure.clear()
-                canvas.draw_idle()
-            return
-        self.status.config(text=f"{r['ticker']}  spot {r['spot']:.2f}  |  quotes of {r['quote_time'][:16].replace('T', ' ')} (New York)"
-                                f"  |  {len(r['smiles'])} clean quotes")
-        labels = [f"{row.expiry}  ({row.maturity * 365:.0f} days)" for row in r["atm"].itertuples()]
-        self.expiry_box.config(values=labels)
-        self.expiry_box.current(min(4, len(labels) - 1))
-        self.lab.load(r)
-        self.draw_smile()
-        self._draw_surface()
+    def show(self, key, r):
+        self.results[key] = r
+        self.bars[key].display(r["ticker"], r["years"])
+        parts = []
+        if "quote_time" in r:
+            parts = [f"spot {r['spot']:.2f}", f"quotes of {r['quote_time'][:16].replace('T', ' ')} (New York)"]
+        self.bars[key].status.config(text="  |  ".join([*parts, r["warning"]] if r["warning"] else parts))
+        if key == "smile":
+            labels = [f"{row.expiry}  ({row.maturity * 365:.0f} days)" for row in r["atm"].itertuples()]
+            self.expiry_box.config(values=labels)
+            self.expiry_box.current(min(4, len(labels) - 1))
+            self.draw_smile()
+        elif key == "lab":
+            self.lab.load(r)
+        else:
+            {"surface": self._draw_surface, "merton": self._draw_merton, "garch": self._draw_garch}[key]()
 
     def draw_smile(self):
-        r = self.results
-        if r is None or "smiles" not in r:
+        r = self.results.get("smile")
+        if r is None:
             return
         row = r["atm"].iloc[self.expiry_box.current()]
         maturity = row["maturity"]
@@ -349,7 +354,7 @@ class VolatilityGUI:
 
     def _draw_surface(self):
         self.surface_figure.clear()
-        surface = self.results["ssvi"]
+        surface = self.results["surface"]["ssvi"]
         if surface is not None:
             t = np.linspace(max(surface.maturities[0], 0.04), surface.maturities[-1], 45)
             k = np.linspace(-0.35, 0.2, 60)
@@ -362,12 +367,8 @@ class VolatilityGUI:
         self.surface_canvas.draw_idle()
 
     def _draw_merton(self):
-        r = self.results
+        r = self.results["merton"]
         self.merton_figure.clear()
-        if "merton" not in r:
-            self._write(self.merton_text, "No price history for this ticker: use 'Download from Yahoo'.")
-            self.merton_canvas.draw_idle()
-            return
         fit, returns = r["merton"], r["returns"]
         x, n = returns.to_numpy(), len(returns)
         volatility, garch = x.std() * np.sqrt(252), r["garch"]
@@ -411,12 +412,8 @@ class VolatilityGUI:
         self.merton_canvas.draw_idle()
 
     def _draw_garch(self):
-        r = self.results
+        r = self.results["garch"]
         self.garch_figure.clear()
-        if "garch" not in r:
-            self._write(self.garch_text, "No price history for this ticker: use 'Download from Yahoo'.")
-            self.garch_canvas.draw_idle()
-            return
         fit, returns = r["garch"], r["returns"]
         self._write(self.garch_text, "\n".join([
             f"GJR-GARCH(1,1), Student-t   |   {fit.n_observations} daily returns, last one {returns.index[-1]:%Y-%m-%d}",

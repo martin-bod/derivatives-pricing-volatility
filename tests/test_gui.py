@@ -4,6 +4,8 @@ import importlib
 import time
 import tkinter as tk
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from quant_research.gui import menu_gui
@@ -115,10 +117,56 @@ def test_structured_products_and_hedging_applications(root, errors):
     assert not errors
 
 
-def test_volatility_application_starts_without_data(root, errors, monkeypatch, tmp_path):
+def test_each_volatility_tab_loads_its_own_stock(root, errors, monkeypatch, tmp_path):
+    from test_stock_market import make_chain
+
+    from quant_research.data.loaders import stock_market
     from quant_research.gui import volatility_gui
 
+    def chain(ticker, **kwargs):
+        if ticker == "TSLA":
+            raise ValueError("no quotes")
+        return make_chain(ticker=ticker)
+
+    def history(ticker, *args):
+        dates = pd.bdate_range("2021-12-01", periods=1300, name="Date", tz="America/New_York")
+        returns = 0.01 * np.random.default_rng(len(ticker)).standard_t(5, 1300)
+        return pd.DataFrame({"Close": 100 * np.exp(returns.cumsum())}, index=dates)
+
     monkeypatch.setattr(volatility_gui, "DATA", tmp_path)
+    monkeypatch.setattr(stock_market, "download_option_chain", chain)
+    monkeypatch.setattr(stock_market, "download_history", history)
     app = volatility_gui.VolatilityGUI(tk.Toplevel(root))
     root.update()
-    assert "Download" in app.status.cget("text") and not errors
+    assert "Choose a stock" in app.status.cget("text") and not app.results
+
+    def choose(key, name):
+        app.bars[key].stock.set(name)
+        app.load(key)
+        wait_until(root, lambda: str(app.pricing.button["state"]) != "disabled")
+
+    for key, name in (("smile", "Apple (AAPL)"), ("lab", "Nvidia (NVDA)"), ("surface", "Apple (AAPL)"),
+                      ("merton", "Meta (META)"), ("garch", "Tesla (TSLA)")):
+        choose(key, name)
+    assert not errors
+    assert {k: r["ticker"] for k, r in app.results.items()} == {
+        "smile": "AAPL", "lab": "NVDA", "surface": "AAPL", "merton": "META", "garch": "TSLA"}
+    assert "no usable option quotes" in app.bars["garch"].status.cget("text")  # past returns are enough
+
+    choose("smile", "Tesla (TSLA)")  # options are required here: the previous stock stays
+    assert "TSLA" in errors.pop()[1] and not errors
+    assert app.bars["smile"].stock.get() == "Apple (AAPL)" and app.results["smile"]["ticker"] == "AAPL"
+
+
+def test_pricing_tab_chooses_its_first_stock(root, errors):
+    from quant_research.gui.volatility_gui import VolatilityGUI
+    from quant_research.gui.volatility_tabs import ModelPricing
+
+    tab = ModelPricing(root, None, VolatilityGUI._chart, VolatilityGUI._textbox, VolatilityGUI._write)
+    tab.vars["stock1"].set("Microsoft (MSFT)")
+    assert tab.read()["tickers"] == ["MSFT"]
+    tab.vars["stock3"].set("Apple (AAPL)")
+    assert tab.read()["tickers"] == ["MSFT", "AAPL"]
+    tab.vars["stock2"].set("Microsoft (MSFT)")
+    with pytest.raises(ValueError, match="different stocks"):
+        tab.read()
