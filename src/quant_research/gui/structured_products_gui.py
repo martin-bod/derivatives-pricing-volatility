@@ -148,7 +148,7 @@ class _ProductTab(ttk.Frame):
     """Inputs on the left, results and charts on the right."""
 
     units = UNITS
-    first_chart = "Price & Greeks vs spot"
+    first_chart, second_chart = "Price & Greeks vs spot", "Payoff at maturity"
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -163,7 +163,7 @@ class _ProductTab(ttk.Frame):
         self.charts = ttk.Notebook(right)
         self.charts.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
         self.greeks_figure, self.greeks_canvas = self._chart(self.first_chart)
-        self.payoff_figure, self.payoff_canvas = self._chart("Payoff at maturity")
+        self.payoff_figure, self.payoff_canvas = self._chart(self.second_chart)
 
     def _chart(self, title):
         frame = ttk.Frame(self.charts)

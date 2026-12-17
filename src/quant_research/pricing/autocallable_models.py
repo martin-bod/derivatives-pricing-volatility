@@ -172,6 +172,9 @@ def _above(x, dx, level):
 def _solve_grid(note, r, sigma, q, spread, surface, missed, grid_vol, space_steps, steps_per_year):
     """Today's value on the grid: (x, intact barrier, breached barrier).
 
+    Column j of a memory note holds the value with j coupons missed so far; the
+    columns are right up to ``missed``. Other notes have a single column.
+
     ``grid_vol`` only sets the width of the grid, so bumped prices share it.
     """
     continuous = note.monitoring == "continuous"
@@ -265,8 +268,7 @@ def _solve_grid(note, r, sigma, q, spread, surface, missed, grid_vol, space_step
         intact, breached = march(intact, breached, note.times[i - 1] if i else 0.0, note.times[i])
         if i:
             intact, breached = observe(intact, i - 1), observe(breached, i - 1)
-    start = missed if note.memory else 0
-    return x, intact[:, start], breached[:, start]
+    return x, intact, breached
 
 
 def note_pde(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_spread=0.0,
@@ -294,7 +296,7 @@ def note_pde(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_
     def solve(r=risk_free_rate, sigma=volatility, spread=issuer_spread, surface=surface):
         x, intact, hit = _solve_grid(note, r, sigma, dividend_yield, spread, surface,
                                      int(missed_coupons), grid_vol, space_steps, steps_per_year)
-        return x, hit if breached else intact
+        return x, (hit if breached else intact)[:, int(missed_coupons) if note.memory else 0]
 
     def read(x, values):
         result = np.interp(log_spot, x, values)

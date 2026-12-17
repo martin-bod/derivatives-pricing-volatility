@@ -10,7 +10,7 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 | [02 Convertible Bonds](02_Convertible_Bonds) | Simple convertible: binomial, trinomial and PDE pricing, model comparison | – |
 | [03 Structured Products](03_Structured_Products) | Barrier and digital options, reverse convertibles, Athena and Phoenix autocallables, worst-of and best-of on two or three stocks: closed forms, PDE, Monte Carlo, Greeks, replication. Notes can be priced on ten large US stocks with Yahoo Finance option quotes | – |
 | [04 Volatility Models](04_Volatility_Models) | Implied volatility surface, GARCH, SABR, Merton, Heston, Bates, Dupire local volatility, local-stochastic volatility, correlated Monte Carlo on several stocks under each model | – |
-| 05 Hedging and P&L | Engines for dynamic delta hedging and P&L attribution of convertible bonds | Notebooks and GUI |
+| [05 Hedging and P&L](05_Hedging_and_PnL) | Delta hedging of options with costs, daily P&L explained by Greeks, straddle backtest on real history, hedging an autocallable near its barrier; hedging and P&L engines for convertible bonds | – |
 
 ## Project Structure
 
@@ -19,6 +19,7 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 ├── 02_Convertible_Bonds/
 ├── 03_Structured_Products/
 ├── 04_Volatility_Models/
+├── 05_Hedging_and_PnL/
 ├── src/quant_research/       Python package
 │   ├── pricing/              pricing engines
 │   ├── models/volatility/    volatility models and calibration
@@ -37,6 +38,7 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 | `python run_cb_gui.py` | Convertible bonds |
 | `python run_gui_Structured_Products.py` | Barrier and digital options, reverse convertibles, autocallables, worst-of and best-of |
 | `python run_gui_Volatility_Models.py` | Smile calibration, parameter lab, pricing with each model (one to three stocks), volatility surface, Merton on past returns, GARCH |
+| `python run_gui_Hedging_PnL.py` | Delta hedging and P&L explanation of an option strategy, backtest on past prices, hedging of an autocallable |
 
 The `.app` files are macOS shortcuts to the same commands. They expect a Python environment in `~/venvs/quant_research`.
 
