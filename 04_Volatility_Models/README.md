@@ -1,7 +1,7 @@
 # 04 — Volatility Models
 
-Huit cours sur les mêmes données réelles (options SPY, Yahoo Finance, clôture du
-11/12/2026). Ordre de lecture conseillé :
+Neuf cours sur des données réelles (Yahoo Finance, clôture du 11/12/2026) : options
+SPY pour les huit premiers, Apple et Nvidia pour le dernier. Ordre de lecture conseillé :
 
 | # | Notebook | Question |
 |---|---|---|
@@ -13,13 +13,19 @@ Huit cours sur les mêmes données réelles (options SPY, Yahoo Finance, clôtur
 | 6 | `Stochastic_Volatility_Jump_Bates/Bates` | Et les deux ensemble ? |
 | 7 | `Local_Volatility_Dupire/Dupire_Local_Volatility` | Quelle diffusion reproduit toutes les vanilles ? |
 | 8 | `Local_Stochastic_Volatility/Local_Stochastic_Volatility` | Comment corriger son smile futur ? |
+| 9 | `Correlated_Monte_Carlo/Correlated_Monte_Carlo` | Comment utiliser ces modèles sur plusieurs actions (worst-of, best-of) ? |
 
 ## Code
 
 - Modèles : `src/quant_research/models/volatility/`
 - Données : `src/quant_research/data/providers/yfinance_options.py`
-- Tests : `tests/test_volatility_models.py` (Heston, Bates et SABR contre QuantLib)
-- GUI : `Volatility Models.app` ou `python run_gui_Volatility_Models.py`
+- Monte Carlo corrélé, tous modèles : `src/quant_research/pricing/basket_models.py`
+- Tests : `tests/test_volatility_models.py` (Heston, Bates et SABR contre QuantLib),
+  `tests/test_basket_models.py` (modèles simulés contre leurs prix de Fourier)
+- GUI : `Volatility Models.app` ou `python run_gui_Volatility_Models.py`. L'onglet
+  **Model lab** fait bouger les paramètres d'un modèle face au marché ; l'onglet
+  **Pricing with the models** compare le prix d'un produit, sur une à trois actions,
+  sous six modèles calibrés.
 
 ## Données
 

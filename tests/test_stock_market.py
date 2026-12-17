@@ -1,12 +1,17 @@
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from quant_research.data.loaders import stock_market
-from quant_research.data.loaders.stock_market import calibrate_stock, load_stock
+from quant_research.data.loaders.stock_market import (
+    basket_assets, calibrate_stock, historical_correlation, load_closes, load_stock,
+)
 from quant_research.models.volatility.implied import black_price
 from quant_research.models.volatility.local_vol import SSVISurface
 from quant_research.pricing.autocallable_models import athena, note_mc, note_pde, reverse_convertible
+from quant_research.pricing.basket_models import basket_note, basket_option
 from quant_research.pricing.vanilla.black_scholes import black_scholes_price
 
 RATE, CARRY, SPOT = 0.04, 0.03, 250.0
@@ -80,3 +85,46 @@ def test_bad_download_falls_back_on_the_last_good_snapshot(tmp_path, monkeypatch
     monkeypatch.setattr(stock_market, "download_option_chain", lambda *a, **k: poor)
     assert "older snapshot" in load_stock("^TEST", folder=tmp_path).warning
     assert len(list(tmp_path.iterdir())) == 1  # the poor download was not saved
+
+
+def test_basket_assets_keep_each_forward(market):
+    # A second snapshot taken on a day with another rate.
+    other = replace(market, rate=0.02)
+    rate, assets = basket_assets([market, other], 1.5)
+    assert rate == RATE
+    for asset in assets:
+        assert rate - asset.dividend_yield == pytest.approx(CARRY, abs=1e-3)
+    # With a correlation of 1 the worst of two identical stocks is the stock.
+    note = athena(1, 0.10)
+    mc = basket_note("worst-of", note, assets, 1.0, rate)
+    assert abs(mc["price"] - note_pde(note, **market.for_note(1.5))) < 4 * mc["standard_error"] + 1e-3
+
+
+def test_every_model_prices_close_to_the_quoted_put(market):
+    # The generating surface is none of the parametric models: they only come close.
+    quoted = market.for_note(1.0)["surface"].implied_vol(1.0, 1.0)
+    for name in stock_market.PRICING_MODELS:
+        rate, assets = basket_assets([market], 1.0, name)
+        mc = basket_option("worst-of", "put", 1.0, 1.0, assets, 1.0, rate, n_paths=40_000, steps_per_year=100)
+        expected = black_scholes_price(spot=1.0, strike=1.0, maturity=1.0, risk_free_rate=rate, volatility=float(quoted),
+                                       dividend_yield=assets[0].dividend_yield, option_type="put")
+        assert mc["price"] == pytest.approx(expected, abs=0.006), name
+    with pytest.raises(ValueError, match="model must be"):
+        market.asset(1.0, "SABR")
+
+
+def test_correlation_from_price_files(tmp_path, monkeypatch):
+    def offline(*args, **kwargs):
+        raise ConnectionError("no network")
+
+    monkeypatch.setattr(stock_market, "download_history", offline)
+    dates = pd.bdate_range("2024-12-01", periods=500)
+    z = np.random.default_rng(0).standard_normal((500, 2))
+    returns = 0.02 * np.column_stack([z[:, 0], 0.6 * z[:, 0] + 0.8 * z[:, 1]])
+    for ticker, x in zip(("AAA", "BBB"), returns.T):
+        pd.DataFrame({"Date": dates, "Close": 100 * np.exp(x.cumsum())}).to_csv(tmp_path / f"{ticker}_daily.csv", index=False)
+    closes = load_closes(["AAA", "BBB"], folder=tmp_path)
+    assert 250 < len(closes) < 265
+    assert historical_correlation(closes)[0, 1] == pytest.approx(0.6, abs=0.12)
+    with pytest.raises(ValueError, match="No price history"):
+        load_closes(["AAA", "CCC"], folder=tmp_path)

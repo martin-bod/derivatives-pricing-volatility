@@ -54,6 +54,7 @@ reproduction de produits UBS propriétaires.
 | `pricing/barrier_models.py` | Barrières : formule fermée Reiner-Rubinstein, PDE Crank-Nicolson, Monte Carlo avec pont brownien (Black-Scholes, Merton, Heston, volatilité locale), Greeks |
 | `pricing/digital_models.py` | Digitales : prix et Greeks analytiques, réplication par call spread, correction de skew |
 | `pricing/autocallable_models.py` | Reverse convertibles, Athena, Phoenix (un sous-jacent) : PDE et Monte Carlo, volatilité plate ou locale, Greeks, coupon équitable, probabilités de rappel et de perte |
+| `pricing/basket_models.py` | Worst-of et best-of sur plusieurs actions : formule fermée (Stulz, Johnson), Monte Carlo corrélé en volatilité locale, delta, vega et sensibilité à la corrélation |
 | `pricing/structured_products.py` | Payoffs contractuels et Monte Carlo simple |
 
 Les trois moteurs de barrière sont comparés entre eux et à QuantLib dans
@@ -68,13 +69,17 @@ par an. La GUI affiche Vega par point de vol, Rho pour 1 % et Theta par jour.
 Double-cliquer sur `Structured Products.app`, ou lancer
 `python run_gui_Structured_Products.py` depuis la racine du dépôt. La GUI a un
 onglet **Barrier options**, un onglet **Digital options**, un onglet **Reverse
-convertibles & autocalls** et des notes sur les modèles. Ce dernier onglet
-propose dix grandes actions américaines : la surface de volatilité, les
-dividendes implicites et le taux viennent alors de Yahoo Finance
-(`data/loaders/stock_market.py`). Le spread de l'émetteur reste à saisir. Les
-cotations ne sont fiables que pendant la séance américaine (15h30-22h, heure de
-Paris) ; sinon, le dernier instantané valide est réutilisé. Les produits worst-of
-et le pricing d'autocallables sous LSV ne sont pas implémentés.
+convertibles & autocalls**, un onglet **Worst-of & best-of** et des notes sur
+les modèles. L'onglet des autocalls propose dix grandes actions américaines : la
+surface de volatilité, les dividendes implicites et le taux viennent alors de
+Yahoo Finance (`data/loaders/stock_market.py`). Le spread de l'émetteur reste à
+saisir. Les cotations ne sont fiables que pendant la séance américaine
+(15h30-22h, heure de Paris) ; sinon, le dernier instantané valide est réutilisé.
+
+L'onglet **Worst-of & best-of** utilise les mêmes actions, par deux ou trois :
+options, reverse convertibles et autocalls. La corrélation est celle des
+rendements sur un an, modifiable à la main. La GUI des modèles de
+volatilité price aussi ces produits sous Heston, Bates, Merton ou LSV.
 
 Exemple d'import :
 
@@ -106,5 +111,5 @@ Le monitoring de barrière est discret sur les observations fournies.
 - `Reverse_Convertibles/Reverse_Convertibles.ipynb`
 - `Autocallables/Autocallables.ipynb`
 - `Binary_Structures/README.md`
-- `Multi_Asset_Exo/README.md`
+- `Multi_Asset_Exo/README.md` et `Multi_Asset_Exo/Worst_Of_Best_Of.ipynb`
 
