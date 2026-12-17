@@ -10,6 +10,7 @@ from quant_research.pricing.vanilla.greeks import (
     black_scholes_theta,
     black_scholes_rho,
     black_scholes_greeks,
+    black_scholes_second_order_greeks,
 )
 
 from quant_research.pricing.vanilla.binomial import (
@@ -24,5 +25,6 @@ __all__ = [
     "black_scholes_theta",
     "black_scholes_rho",
     "black_scholes_greeks",
+    "black_scholes_second_order_greeks",
     "binomial_option_price",
 ]

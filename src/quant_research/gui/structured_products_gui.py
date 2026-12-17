@@ -1,4 +1,4 @@
-"""Pricing and risk GUI for barriers, digitals, reverse convertibles and autocallables."""
+"""Pricing and risk GUI for barriers, digitals, reverse convertibles, autocallables and worst-of."""
 
 from __future__ import annotations
 
@@ -10,7 +10,13 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-from quant_research.data.loaders.stock_market import US_LARGE_CAPS, load_stock
+from quant_research.data.loaders.stock_market import (
+    US_LARGE_CAPS,
+    basket_assets,
+    historical_correlation,
+    load_closes,
+    load_stock,
+)
 from quant_research.pricing.autocallable_models import (
     athena,
     fair_coupon,
@@ -26,6 +32,15 @@ from quant_research.pricing.barrier_models import (
     barrier_greeks,
     barrier_mc_price,
     is_knocked,
+)
+from quant_research.pricing.basket_models import (
+    BASKETS,
+    basket_fair_coupon,
+    basket_note,
+    basket_option,
+    basket_option_bs,
+    basket_sensitivities,
+    correlation_matrix,
 )
 from quant_research.pricing.digital_models import (
     PAYOFF_TYPES,
@@ -69,6 +84,9 @@ NOTE_UNITS = {
 NOTE_PRODUCTS = ("Reverse convertible", "Athena (autocall)", "Phoenix (autocall)")
 MANUAL = "Manual inputs"
 STOCKS = {MANUAL: None, **{f"{name} ({ticker})": ticker for ticker, name in US_LARGE_CAPS.items()}}
+NO_STOCK = "None"
+BASKET_OPTIONS = {"Call option": "call", "Put option": "put"}
+CORRELATIONS = ("1-year history", "Manual")
 PROTECTIONS = {"At maturity only": "maturity", "Continuous": "continuous"}
 
 MARKET_FIELDS = [
@@ -100,7 +118,7 @@ The "conservative" spread over-replicates the payoff: it is the price a seller w
 
 REVERSE CONVERTIBLES & AUTOCALLABLES
 
-All levels are in % of the initial fixing, prices in % of the notional, coupons per year. One underlying only: no worst-of.
+All levels are in % of the initial fixing, prices in % of the notional, coupons per year. One underlying; see the last section for worst-of.
 Reverse convertible: guaranteed coupons, the investor sells a put to the issuer. Barrier = 100% gives the plain version.
 Athena: coupons accumulate and are paid only when the note is called. Phoenix: coupons are paid during the life if the underlying is above the coupon barrier; with memory, missed coupons are caught up.
 At maturity, if never called: 100%, or S_T / S_0 if the protection barrier is breached.
@@ -109,6 +127,14 @@ Issuer spread: every flow is discounted at rate + spread, because the note is a 
 Underlying: pick one of ten large US stocks to price on Yahoo option quotes. The whole volatility surface (SSVI) is calibrated and turned into a local volatility; the dividend yield comes from the forward implied by put-call parity; the rate is the 13-week T-bill. Beyond the longest listed option (about two years) the volatility is extrapolated. Quotes are only reliable while the US market is open (15:30-22:00 Paris time): otherwise the last good snapshot is used.
 The issuer spread is not a market input: enter it yourself. On a calibrated surface, vega moves the one-year volatility by one point and the other maturities in proportion.
 With a skew, the local volatility model is used. It is known to flatten the future smile, which matters for autocallables: the price is a reference, not a quote.
+
+WORST-OF & BEST-OF
+
+Two or three stocks, each with its own calibrated local volatility, and correlated Brownian motions. Every stock is measured from its own initial fixing; the product only looks at the worst (or the best) of them.
+Price: Monte Carlo. The Black-Scholes closed form (Stulz / Johnson, at-the-money volatilities, no skew) is shown for options as an order of magnitude.
+Correlation: Yahoo gives no implied correlation, so the default is the correlation of daily returns over one year. It is an assumption, not a market price, and usually rises in a crash. Change it by hand to see its effect.
+The buyer of a worst-of note is long correlation: the more the stocks move together, the less bad the worst one is. A low correlation gives a higher coupon because the risk is higher.
+Delta and vega are per stock; the correlation sensitivity moves every pair by one point. A best-of barrier can only be observed at maturity.
 
 GREEKS
 
@@ -122,21 +148,22 @@ class _ProductTab(ttk.Frame):
     """Inputs on the left, results and charts on the right."""
 
     units = UNITS
+    first_chart, second_chart = "Price & Greeks vs spot", "Payoff at maturity"
 
     def __init__(self, parent):
         super().__init__(parent)
         self.vars = {}
         self._executor = ThreadPoolExecutor(max_workers=1)
         self.inputs = ttk.Frame(self)
-        self.inputs.pack(side=tk.LEFT, fill=tk.Y, padx=(10, 5), pady=10)
+        self.inputs.pack(side=tk.LEFT, fill=tk.Y, padx=(10, 5), pady=4)
         right = ttk.Frame(self)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(5, 10), pady=10)
         self.result_text = tk.Text(right, height=13, wrap=tk.WORD, state=tk.DISABLED, font=("Menlo", 12))
         self.result_text.pack(fill=tk.X)
         self.charts = ttk.Notebook(right)
         self.charts.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-        self.greeks_figure, self.greeks_canvas = self._chart("Price & Greeks vs spot")
-        self.payoff_figure, self.payoff_canvas = self._chart("Payoff at maturity")
+        self.greeks_figure, self.greeks_canvas = self._chart(self.first_chart)
+        self.payoff_figure, self.payoff_canvas = self._chart(self.second_chart)
 
     def _chart(self, title):
         frame = ttk.Frame(self.charts)
@@ -148,7 +175,7 @@ class _ProductTab(ttk.Frame):
 
     def _group(self, title, fields):
         box = ttk.LabelFrame(self.inputs, text=title)
-        box.pack(fill=tk.X, pady=(0, 5))
+        box.pack(fill=tk.X, pady=(0, 2))
         for row, (label, key, default) in enumerate(fields):
             self.vars[key] = tk.StringVar(value=default)
             ttk.Label(box, text=label).grid(row=row, column=0, sticky=tk.W, padx=6, pady=1)
@@ -158,7 +185,7 @@ class _ProductTab(ttk.Frame):
 
     def _choices(self, title, fields):
         box = ttk.LabelFrame(self.inputs, text=title)
-        box.pack(fill=tk.X, pady=(0, 5))
+        box.pack(fill=tk.X, pady=(0, 2))
         boxes = {}
         for row, (label, key, values) in enumerate(fields):
             self.vars[key] = tk.StringVar(value=values[0])
@@ -169,8 +196,8 @@ class _ProductTab(ttk.Frame):
         return boxes
 
     def _action(self):
-        self.button = ttk.Button(self.inputs, text="Calculate price & Greeks", command=self.calculate)
-        self.button.pack(fill=tk.X, pady=4)
+        self.button = ttk.Button(self.inputs, text="Calculate", command=self.calculate)
+        self.button.pack(fill=tk.X, pady=2)
         footer = ttk.Frame(self.inputs)
         footer.pack(fill=tk.X)
         self.status = ttk.Label(footer, text="")
@@ -276,7 +303,7 @@ class BarrierTab(_ProductTab):
             box.pack_forget()
             if name in visible:
                 options = {"before": self.button} if hasattr(self, "button") else {}
-                box.pack(fill=tk.X, pady=(0, 5), **options)
+                box.pack(fill=tk.X, pady=(0, 2), **options)
 
     def read(self):
         contract = self._numbers("spot", "strike", "barrier", "maturity", "risk_free_rate",
@@ -441,7 +468,81 @@ class DigitalTab(_ProductTab):
         self.payoff_canvas.draw_idle()
 
 
-class NoteTab(_ProductTab):
+class _NoteInputs(_ProductTab):
+    """Term sheet inputs and charts shared by the one-stock and basket tabs."""
+
+    def _autocall_groups(self):
+        self.autocall_group = self._group("Autocall", [
+            ("Autocall trigger", "trigger", "100"), ("Step-down per year", "step_down", "0"),
+            ("First call (years)", "first_call", "1")])
+        self.phoenix_group = self._group("Phoenix coupon", [("Coupon barrier", "coupon_barrier", "70")])
+        self.memory = tk.BooleanVar(value=True)
+        ttk.Checkbutton(self.phoenix_group, text="Memory", variable=self.memory).grid(
+            row=1, column=0, sticky=tk.W, padx=6, pady=1)
+
+    def _read_note(self, product):
+        terms = self._numbers("maturity", "frequency", "coupon", "barrier")
+        if terms["frequency"] < 1 or terms["frequency"] != int(terms["frequency"]):
+            raise ValueError("Observations per year must be a whole number, 1 or more.")
+        if terms["maturity"] * terms["frequency"] > 60:
+            raise ValueError("Use at most 60 observation dates.")
+        kwargs = dict(maturity=terms["maturity"], coupon=terms["coupon"] / 100, barrier=terms["barrier"] / 100,
+                      monitoring=PROTECTIONS[self.vars["monitoring"].get()], frequency=int(terms["frequency"]))
+        if product == NOTE_PRODUCTS[0]:
+            note = reverse_convertible(**kwargs)
+        else:
+            call = self._numbers("trigger", "step_down", "first_call")
+            kwargs.update(trigger=call["trigger"] / 100, step_down=call["step_down"] / 100,
+                          first_call=call["first_call"])
+            if product == NOTE_PRODUCTS[1]:
+                note = athena(**kwargs)
+            else:
+                note = phoenix(**kwargs, memory=self.memory.get(),
+                               coupon_barrier=self._numbers("coupon_barrier")["coupon_barrier"] / 100)
+        return note, kwargs["frequency"]
+
+    def _draw_note_payoff(self, note, underlying="Underlying"):
+        self.payoff_figure.clear()
+        ax = self.payoff_figure.add_subplot(111)
+        final = np.linspace(0.2, 1.5, 1301)
+        coupon = note.coupon * (final >= note.coupon_barriers[-1])
+        performance = np.minimum(final / note.strike, 1.0)
+        called = final >= note.autocall_triggers[-1]
+        kept = np.where(called | (final >= note.protection_barrier), 1.0, performance) + coupon
+        if note.monitoring == "continuous":
+            ax.plot(100 * final, 100 * (np.where(called, 1.0, performance) + coupon), color="tab:red", linewidth=2,
+                    label="Barrier touched during life")
+            kept = np.where(final > note.protection_barrier, kept, np.nan)
+        ax.plot(100 * final, 100 * kept, color="tab:blue", linewidth=2,
+                label="Barrier never touched" if note.monitoring == "continuous" else "Note")
+        ax.plot(100 * final, 100 * final, color="gray", linestyle=":", label=underlying)
+        ax.axvline(100 * note.protection_barrier, color="tab:red", linestyle="--", linewidth=1, label="Protection barrier")
+        ax.set(xlabel="Final level (% of initial)", ylabel="Paid at maturity (% of notional)",
+               title="If never called before maturity; catch-up of missed coupons not shown")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        self.payoff_canvas.draw_idle()
+
+    def _draw_outcome(self, note, mc):
+        never_called = 1 - mc["call_probability"].sum()
+        self.outcome_figure.clear()
+        left, right = self.outcome_figure.subplots(1, 2)
+        dates = [f"{t:g}" for t in note.times]
+        left.bar(dates, 100 * mc["call_probability"], color="tab:green", label="Called at this date")
+        left.bar(["no call,\n100%", "no call,\nloss"] if len(dates) <= 8 else ["no call, 100%", "no call, loss"], [100 * (never_called - mc["loss_probability"]), 100 * mc["loss_probability"]],
+                 color=["tab:blue", "tab:red"])
+        left.set(xlabel="Observation date (years)", ylabel="Probability (%)", title="How the note ends")
+        left.tick_params(axis="x", labelsize=8, rotation=90 if len(dates) > 8 else 0)
+        received = 100 * mc["total_received"]
+        right.hist(received, bins=50, weights=np.full(received.size, 100 / received.size), color="tab:blue")
+        right.axvline(100, color="black", linestyle=":", linewidth=1)
+        right.set(xlabel="Total received (% of notional, undiscounted)", ylabel="Probability (%)", title="What the investor receives")
+        for ax in (left, right):
+            ax.grid(alpha=0.3)
+        self.outcome_canvas.draw_idle()
+
+
+class NoteTab(_NoteInputs):
     """Reverse convertible, Athena and Phoenix on a single underlying."""
 
     units = NOTE_UNITS
@@ -462,13 +563,7 @@ class NoteTab(_ProductTab):
         self.terms_group = self._group("Terms (levels in % of initial)", [
             ("Maturity (years)", "maturity", "5"), ("Observations per year", "frequency", "1"),
             ("Coupon (% per year)", "coupon", "8"), ("Protection barrier", "barrier", "60")])
-        self.autocall_group = self._group("Autocall", [
-            ("Autocall trigger", "trigger", "100"), ("Step-down per year", "step_down", "0"),
-            ("First call (years)", "first_call", "1")])
-        self.phoenix_group = self._group("Phoenix coupon", [("Coupon barrier", "coupon_barrier", "70")])
-        self.memory = tk.BooleanVar(value=True)
-        ttk.Checkbutton(self.phoenix_group, text="Memory", variable=self.memory).grid(
-            row=1, column=0, sticky=tk.W, padx=6, pady=1)
+        self._autocall_groups()
         market = self._group("Market", [
             ("Spot (% of initial)", "spot", "100"), ("Volatility (ATM)", "volatility", "0.22"),
             ("Skew (dσ/dlnK), 0 = flat", "skew", "-0.15"), ("Risk-free rate", "risk_free_rate", "0.03"),
@@ -510,30 +605,13 @@ class NoteTab(_ProductTab):
         self.autocall_group.pack_forget()
         self.phoenix_group.pack_forget()
         if product != NOTE_PRODUCTS[0]:
-            self.autocall_group.pack(fill=tk.X, pady=(0, 5), after=anchor)
+            self.autocall_group.pack(fill=tk.X, pady=(0, 2), after=anchor)
         if product == NOTE_PRODUCTS[2]:
-            self.phoenix_group.pack(fill=tk.X, pady=(0, 5), after=self.autocall_group)
+            self.phoenix_group.pack(fill=tk.X, pady=(0, 2), after=self.autocall_group)
 
     def read(self):
         product = self.vars["product"].get()
-        terms = self._numbers("maturity", "frequency", "coupon", "barrier")
-        if terms["frequency"] < 1 or terms["frequency"] != int(terms["frequency"]):
-            raise ValueError("Observations per year must be a whole number, 1 or more.")
-        if terms["maturity"] * terms["frequency"] > 60:
-            raise ValueError("Use at most 60 observation dates.")
-        kwargs = dict(maturity=terms["maturity"], coupon=terms["coupon"] / 100, barrier=terms["barrier"] / 100,
-                      monitoring=PROTECTIONS[self.vars["monitoring"].get()], frequency=int(terms["frequency"]))
-        if product == NOTE_PRODUCTS[0]:
-            note = reverse_convertible(**kwargs)
-        else:
-            call = self._numbers("trigger", "step_down", "first_call")
-            kwargs.update(trigger=call["trigger"] / 100, step_down=call["step_down"] / 100,
-                          first_call=call["first_call"])
-            if product == NOTE_PRODUCTS[1]:
-                note = athena(**kwargs)
-            else:
-                note = phoenix(**kwargs, memory=self.memory.get(),
-                               coupon_barrier=self._numbers("coupon_barrier")["coupon_barrier"] / 100)
+        note, frequency = self._read_note(product)
         ticker = STOCKS[self.vars["stock"].get()]
         market = self._numbers("spot", "issuer_spread")
         if ticker is None:
@@ -546,7 +624,7 @@ class NoteTab(_ProductTab):
         if extra["skew"]:
             market["surface"] = LocalVolSurface(1.0, market["risk_free_rate"], market["dividend_yield"],
                                                 market["volatility"], extra["skew"])
-        return {"product": product, "note": note, "market": market, "frequency": terms["frequency"],
+        return {"product": product, "note": note, "market": market, "frequency": frequency,
                 "ticker": ticker, "refresh": refresh, "target": 1 - extra["margin"] / 100}
 
     def compute(self, inputs):
@@ -596,42 +674,8 @@ class NoteTab(_ProductTab):
         self._plot_greeks([("note", dict(color="tab:blue", linewidth=2), results["grid"], results["profile"])],
                           [(x, color, "--") for x, color in levels.items()] + [(spot, "black", "-.")])
 
-        self.payoff_figure.clear()
-        ax = self.payoff_figure.add_subplot(111)
-        final = np.linspace(0.2, 1.5, 1301)
-        coupon = note.coupon * (final >= note.coupon_barriers[-1])
-        performance = np.minimum(final / note.strike, 1.0)
-        called = final >= note.autocall_triggers[-1]
-        kept = np.where(called | (final >= note.protection_barrier), 1.0, performance) + coupon
-        if note.monitoring == "continuous":
-            ax.plot(100 * final, 100 * (np.where(called, 1.0, performance) + coupon), color="tab:red", linewidth=2,
-                    label="Barrier touched during life")
-            kept = np.where(final > note.protection_barrier, kept, np.nan)
-        ax.plot(100 * final, 100 * kept, color="tab:blue", linewidth=2,
-                label="Barrier never touched" if note.monitoring == "continuous" else "Note")
-        ax.plot(100 * final, 100 * final, color="gray", linestyle=":", label="Underlying")
-        ax.axvline(100 * note.protection_barrier, color="tab:red", linestyle="--", linewidth=1, label="Protection barrier")
-        ax.set(xlabel="Final level (% of initial)", ylabel="Paid at maturity (% of notional)",
-               title="If never called before maturity; catch-up of missed coupons not shown")
-        ax.grid(alpha=0.3)
-        ax.legend()
-        self.payoff_canvas.draw_idle()
-
-        self.outcome_figure.clear()
-        left, right = self.outcome_figure.subplots(1, 2)
-        dates = [f"{t:g}" for t in note.times]
-        left.bar(dates, 100 * mc["call_probability"], color="tab:green", label="Called at this date")
-        left.bar(["no call,\n100%", "no call,\nloss"] if len(dates) <= 8 else ["no call, 100%", "no call, loss"], [100 * (never_called - mc["loss_probability"]), 100 * mc["loss_probability"]],
-                 color=["tab:blue", "tab:red"])
-        left.set(xlabel="Observation date (years)", ylabel="Probability (%)", title="How the note ends")
-        left.tick_params(axis="x", labelsize=8, rotation=90 if len(dates) > 8 else 0)
-        received = 100 * mc["total_received"]
-        right.hist(received, bins=50, weights=np.full(received.size, 100 / received.size), color="tab:blue")
-        right.axvline(100, color="black", linestyle=":", linewidth=1)
-        right.set(xlabel="Total received (% of notional, undiscounted)", ylabel="Probability (%)", title="What the investor receives")
-        for ax in (left, right):
-            ax.grid(alpha=0.3)
-        self.outcome_canvas.draw_idle()
+        self._draw_note_payoff(note)
+        self._draw_outcome(note, mc)
 
     def _stock_lines(self, stock, note, market):
         """Summary of the calibrated market; also fills the greyed-out inputs."""
@@ -653,6 +697,223 @@ class NoteTab(_ProductTab):
         return lines
 
 
+class BasketTab(_NoteInputs):
+    """Options and notes on the worst or the best of two or three stocks."""
+
+    first_chart = "Correlation, delta & vega"
+    PATHS, BUMP_PATHS = 100_000, 40_000
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.result_text.config(height=17)
+        self.outcome_figure, self.outcome_canvas = self._chart("Scenarios (risk-neutral)")
+        self.history_figure, self.history_canvas = self._chart("Past year")
+        self._stocks, self._closes = {}, {}  # caches, used by the worker thread only
+        names = tuple(name for name, ticker in STOCKS.items() if ticker)
+        self._choices("Underlyings", [("Stock 1", "stock1", names), ("Stock 2", "stock2", names),
+                                      ("Stock 3", "stock3", (NO_STOCK, *names))])
+        self.vars["stock2"].set(names[3])
+        boxes = self._choices("Contract", [
+            ("Basket", "basket", BASKETS), ("Product", "product", (*NOTE_PRODUCTS, *BASKET_OPTIONS)),
+            ("Barrier observed", "monitoring", tuple(PROTECTIONS))])
+        boxes["product"].bind("<<ComboboxSelected>>", lambda _event: self._refresh_groups())
+        self.contract_group = boxes["product"].master
+        self.vars["maturity"] = tk.StringVar(value="2")
+        ttk.Label(self.contract_group, text="Maturity (years)").grid(row=3, column=0, sticky=tk.W, padx=6, pady=1)
+        ttk.Entry(self.contract_group, textvariable=self.vars["maturity"], width=10).grid(
+            row=3, column=1, sticky=tk.E, padx=6, pady=1)
+        self.option_group = self._group("Option (% of initial)", [("Strike", "strike", "100")])
+        self.note_group = self._group("Note (levels in % of initial)", [
+            ("Observations per year", "frequency", "1"), ("Coupon (% per year)", "coupon", "10"),
+            ("Protection barrier", "barrier", "60")])
+        self._autocall_groups()
+        source = self._choices("Correlation", [("Source", "source", CORRELATIONS)])["source"]
+        source.bind("<<ComboboxSelected>>", lambda _event: self._refresh_correlation())
+        self.correlation_entries = []
+        ttk.Label(source.master, text="Pairs 1-2, 1-3, 2-3").grid(row=1, column=0, sticky=tk.W, padx=6, pady=1)
+        pairs = ttk.Frame(source.master)
+        pairs.grid(row=1, column=1, sticky=tk.E, padx=6, pady=1)
+        for key in ("rho12", "rho13", "rho23"):
+            self.vars[key] = tk.StringVar(value="0.5")
+            entry = ttk.Entry(pairs, textvariable=self.vars[key], width=5)
+            entry.pack(side=tk.LEFT)
+            self.correlation_entries.append(entry)
+        self.issuer_group = self._group("Issuer", [
+            ("Issuer spread", "issuer_spread", "0.01"), ("Seller margin (%)", "margin", "2")])
+        self._action()
+        self._refresh = False
+        ttk.Button(self.status.master, text="Refresh Yahoo quotes", command=self._refresh_quotes).pack(side=tk.RIGHT)
+        self.vars["product"].set(NOTE_PRODUCTS[1])
+        self._refresh_groups()
+        self._refresh_correlation()
+        self._write("Choose two or three stocks, then Calculate. Quotes are downloaded from Yahoo Finance.")
+
+    def _refresh_quotes(self):
+        self._refresh = True
+        self.calculate()
+
+    def _refresh_correlation(self):
+        manual = self.vars["source"].get() == CORRELATIONS[1]
+        for entry in self.correlation_entries:
+            entry.config(state=tk.NORMAL if manual else tk.DISABLED)
+
+    def _refresh_groups(self):
+        product = self.vars["product"].get()
+        shown = [(self.option_group, product in BASKET_OPTIONS), (self.note_group, product in NOTE_PRODUCTS),
+                 (self.autocall_group, product in NOTE_PRODUCTS[1:]), (self.phoenix_group, product == NOTE_PRODUCTS[2])]
+        anchor = self.contract_group
+        for group, visible in shown:
+            group.pack_forget()
+            if visible:
+                group.pack(fill=tk.X, pady=(0, 2), after=anchor)
+                anchor = group
+
+    def read(self):
+        tickers = [STOCKS.get(self.vars[key].get()) for key in ("stock1", "stock2", "stock3")]
+        tickers = [t for t in tickers if t]
+        if len(set(tickers)) < len(tickers):
+            raise ValueError("Choose different stocks.")
+        product = self.vars["product"].get()
+        inputs = {"tickers": tickers, "product": product, "basket": self.vars["basket"].get(), "correlation": None,
+                  "maturity": self._numbers("maturity")["maturity"]}
+        if inputs["maturity"] <= 0:
+            raise ValueError("Maturity must be positive.")
+        if self.vars["source"].get() == CORRELATIONS[1]:
+            rho = self._numbers("rho12", "rho13", "rho23")
+            matrix = np.array([[1, rho["rho12"], rho["rho13"]], [rho["rho12"], 1, rho["rho23"]],
+                               [rho["rho13"], rho["rho23"], 1]])
+            inputs["correlation"] = correlation_matrix(matrix[:len(tickers), :len(tickers)], len(tickers))
+        if product in BASKET_OPTIONS:
+            inputs["strike"] = self._numbers("strike")["strike"] / 100
+            if inputs["strike"] <= 0:
+                raise ValueError("Strike must be positive.")
+        else:
+            inputs["note"], inputs["frequency"] = self._read_note(product)
+            if inputs["note"].monitoring == "continuous" and inputs["basket"] == "best-of":
+                raise ValueError("A best-of barrier can only be observed at maturity.")
+            issuer = self._numbers("issuer_spread", "margin")
+            inputs["spread"], inputs["target"] = issuer["issuer_spread"], 1 - issuer["margin"] / 100
+        inputs["refresh"], self._refresh = self._refresh, False
+        return inputs
+
+    def compute(self, inputs):
+        tickers, basket, maturity = inputs["tickers"], inputs["basket"], inputs["maturity"]
+        for t in tickers:
+            if inputs["refresh"] or t not in self._stocks:
+                self._stocks[t] = load_stock(t, inputs["refresh"])
+        stocks = [self._stocks[t] for t in tickers]
+        key = tuple(tickers)
+        if inputs["refresh"] or key not in self._closes:
+            self._closes[key] = load_closes(tickers)
+        closes = self._closes[key]
+        rate, assets = basket_assets(stocks, maturity)
+        matrix = historical_correlation(closes) if inputs["correlation"] is None else inputs["correlation"]
+        results = {"stocks": stocks, "closes": closes, "assets": assets, "matrix": matrix, "rate": rate}
+
+        if "note" in inputs:
+            note, spread = inputs["note"], inputs["spread"]
+
+            def full(assets, matrix, n_paths):
+                return basket_note(basket, note, assets, matrix, rate, spread, n_paths=n_paths)
+            try:
+                results["fair"] = basket_fair_coupon(basket, note, assets, matrix, rate, spread,
+                                                     target=inputs["target"], n_paths=self.PATHS)
+            except ValueError as exc:
+                results["fair"] = str(exc)
+        else:
+            contract = (basket, BASKET_OPTIONS[inputs["product"]], inputs["strike"], maturity)
+            results["closed_form"] = basket_option_bs(*contract, assets, matrix, rate)
+
+            def full(assets, matrix, n_paths):
+                return basket_option(*contract, assets, matrix, rate, n_paths=n_paths)
+        results["mc"] = full(assets, matrix, self.PATHS)
+
+        def price(assets, matrix):
+            return full(assets, matrix, self.BUMP_PATHS)["price"]
+        results["greeks"] = basket_sensitivities(price, assets, matrix)
+        results["rho_grid"] = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 0.95])
+        results["rho_curve"] = np.array([price(assets, rho) for rho in results["rho_grid"]])
+        return results
+
+    def show(self, inputs, results):
+        stocks, matrix, mc, greeks = results["stocks"], results["matrix"], results["mc"], results["greeks"]
+        n, note = len(stocks), inputs.get("note")
+        if inputs["correlation"] is None:
+            for key, (i, j) in (("rho12", (0, 1)), ("rho13", (0, 2)), ("rho23", (1, 2))):
+                self.vars[key].set(f"{matrix[i, j]:.2f}" if j < n else "")
+        average = matrix[np.triu_indices(n, 1)].mean()
+
+        lines = [f"{inputs['basket'].upper()} {inputs['product'].upper()}   T={inputs['maturity']:g}y   "
+                 + " / ".join(s.ticker for s in stocks),
+                 "Local volatilities calibrated on options, correlated Monte Carlo", "",
+                 f"Price  {100 * mc['price']:.3f} ± {196 * mc['standard_error']:.3f} % of notional"]
+        if note is None:
+            lines[-1] += f"   (Black-Scholes without skew: {100 * results['closed_form']:.3f})"
+        lines += ["", f"{'Stock':<8}{'Spot USD':>10}{'Vol':>8}{'Div.':>8}{'Fit err.':>10}{'Delta/1%':>11}{'Vega/pt':>10}   Quotes (New York)"]
+        for stock, asset, delta, vega in zip(stocks, results["assets"], greeks["delta"], greeks["vega"]):
+            lines.append(f"{stock.ticker:<8}{stock.spot:>10.2f}{asset.volatility:>8.1%}{asset.dividend_yield:>8.1%}"
+                         f"{100 * stock.rmse:>10.2f}{delta:>11.3f}{vega:>10.3f}   {stock.quote_time:%Y-%m-%d %H:%M}")
+        lines += ["", f"Correlation +1 point: {greeks['correlation']:+.3f} % of notional   (average used {average:.2f})"]
+        if note is not None:
+            fair = results["fair"]
+            if not isinstance(fair, str):
+                fair = f"{100 * fair * inputs['frequency']:.2f}% per year for a value of {100 * inputs['target']:g}% at issue"
+            loss = mc["average_redemption_if_loss"]
+            lines += [f"Fair coupon: {fair}",
+                      f"Expected life {mc['expected_life']:.2f}y | capital loss {mc['loss_probability']:.1%}"
+                      + ("" if np.isnan(loss) else f" (then repaid {100 * loss:.1f}% on average)")]
+        shortest = min(s.last_maturity for s in stocks)
+        if inputs["maturity"] > shortest + 0.1:
+            lines.append(f"Caution: options stop at {shortest:.1f}y, volatility is extrapolated beyond.")
+        lines += [f"Caution: {s.ticker}: {s.warning}" for s in stocks if s.warning]
+        self._write("\n".join(lines))
+
+        self.greeks_figure.clear()
+        curve, deltas, vegas = self.greeks_figure.subplots(1, 3, width_ratios=[1.6, 1, 1])
+        curve.plot(results["rho_grid"], 100 * results["rho_curve"], "o-", color="tab:blue", label="Same correlation for all pairs")
+        curve.plot(average, 100 * mc["price"], "D", color="tab:red", label="Correlation used")
+        curve.set(xlabel="Correlation", title="Price (% of notional)")
+        curve.legend(fontsize=9)
+        tickers = [s.ticker for s in stocks]
+        deltas.bar(tickers, greeks["delta"], color="tab:blue")
+        deltas.set_title("Delta (per 1% of spot)")
+        vegas.bar(tickers, greeks["vega"], color="tab:orange")
+        vegas.set_title("Vega (per vol point)")
+        for ax in (deltas, vegas):
+            ax.axhline(0, color="black", linewidth=0.8)
+        for ax in (curve, deltas, vegas):
+            ax.grid(alpha=0.3)
+        self.greeks_canvas.draw_idle()
+
+        label = "Worst stock" if inputs["basket"] == "worst-of" else "Best stock"
+        if note is not None:
+            self._draw_note_payoff(note, label)
+            self._draw_outcome(note, mc)
+        else:
+            self.payoff_figure.clear()
+            ax, final = self.payoff_figure.add_subplot(111), np.linspace(0.2, 2.0, 1801)
+            sign = 1 if BASKET_OPTIONS[inputs["product"]] == "call" else -1
+            ax.plot(100 * final, 100 * np.maximum(sign * (final - inputs["strike"]), 0), linewidth=2)
+            ax.set(xlabel=f"{label}, final level (% of initial)", ylabel="Payoff (% of notional)", title="Payoff at maturity")
+            ax.grid(alpha=0.3)
+            self.payoff_canvas.draw_idle()
+            self.outcome_figure.clear()
+            self.outcome_figure.text(0.5, 0.5, f"Probability of exercise: {mc['exercise_probability']:.1%}", ha="center", fontsize=14)
+            self.outcome_canvas.draw_idle()
+
+        self.history_figure.clear()
+        ax = self.history_figure.add_subplot(111)
+        closes = 100 * results["closes"] / results["closes"].iloc[0]
+        for ticker in closes:
+            ax.plot(closes.index, closes[ticker], linewidth=1.3, label=ticker)
+        extreme = closes.min(axis=1) if inputs["basket"] == "worst-of" else closes.max(axis=1)
+        ax.plot(closes.index, extreme, color="black", linestyle=":", linewidth=1.5, label=label)
+        ax.set(ylabel="100 = one year ago", title="Adjusted closes used for the historical correlation")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        self.history_canvas.draw_idle()
+
+
 class StructuredProductsGUI:
     def __init__(self, root):
         self.root = root
@@ -663,6 +924,7 @@ class StructuredProductsGUI:
         self.barrier_tab = BarrierTab(self.notebook)
         self.digital_tab = DigitalTab(self.notebook)
         self.note_tab = NoteTab(self.notebook)
+        self.basket_tab = BasketTab(self.notebook)
         notes = ttk.Frame(self.notebook)
         text = tk.Text(notes, wrap=tk.WORD, font=("Helvetica", 14), padx=20, pady=15)
         text.insert("1.0", NOTES)
@@ -671,6 +933,7 @@ class StructuredProductsGUI:
         self.notebook.add(self.barrier_tab, text="Barrier options")
         self.notebook.add(self.digital_tab, text="Digital options")
         self.notebook.add(self.note_tab, text="Reverse convertibles & autocalls")
+        self.notebook.add(self.basket_tab, text="Worst-of & best-of")
         self.notebook.add(notes, text="Model notes")
         self.barrier_tab.calculate()
         self.digital_tab.calculate()

@@ -1,10 +1,9 @@
-"""Volatility models GUI: market smile, calibration, surface and GARCH."""
+"""Volatility models GUI: market smile, calibration, surface, pricing with each model and GARCH."""
 
 from __future__ import annotations
 
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -13,11 +12,11 @@ import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
-import quant_research
-from quant_research.data.providers.yfinance import download_history
+from quant_research.data.loaders.stock_market import DATA, StockMarket, price_history
 from quant_research.data.providers.yfinance_options import (
     download_option_chain, load_option_snapshot, save_snapshot,
 )
+from quant_research.gui.volatility_tabs import ModelLab, ModelPricing
 from quant_research.models.volatility.fourier import MODELS, calibrate, fit_errors
 from quant_research.models.volatility.garch import fit_garch
 from quant_research.models.volatility.historical import (
@@ -29,7 +28,6 @@ from quant_research.models.volatility.implied import (
 from quant_research.models.volatility.local_vol import calibrate_ssvi
 from quant_research.models.volatility.sabr import calibrate_sabr
 
-DATA = Path(quant_research.__file__).resolve().parents[2] / "00_Data" / "raw"
 COLORS = dict(zip([*MODELS, "SABR", "SSVI"],
                   ["tab:gray", "tab:orange", "tab:blue", "tab:red", "tab:green", "tab:purple"]))
 
@@ -46,6 +44,16 @@ SABR: one independent smile per maturity (beta = 1). An interpolation tool: no l
 SSVI: arbitrage-free surface, used to compute the Dupire local volatility.
 RMSE is in volatility points, on the quotes used for the calibration.
 
+MODEL LAB
+Move the sliders to see what each parameter does to the smile at a short, a medium and a long maturity. Heston: rho tilts the smile, the vol of variance bends it, kappa decides how fast it flattens with maturity. Merton: jumps act mostly on short maturities.
+
+PRICING WITH THE MODELS
+The same product under models calibrated on the same quotes. Stock 1 is the ticker loaded at the top; add one or two others for a worst-of or a best-of. Correlated Monte Carlo, 100 steps per year; levels in % of the initial spot, no seller margin.
+Local volatility and LSV reproduce the whole surface; the other models only approximate it, so part of the price gaps comes from the fit and the rest from the dynamics. Differences smaller than the Monte Carlo error mean nothing.
+LSV mixing: 0 is pure local volatility, 1 keeps the whole vol of variance of Heston.
+The correlation is that of the spot shocks. Random variances and independent jumps both reduce, sometimes strongly, the correlation actually observed on returns; "Stocks jump together" puts part of it back.
+SABR is absent (one maturity at a time, no path), and so is GARCH (fitted on past returns, not on option prices).
+
 TWO WAYS TO ESTIMATE MERTON
 "Smile & calibration" reads the parameters in option prices: what the market fears for the future, risk premium included.
 "Merton on past returns" estimates them by maximum likelihood on daily returns: what actually happened. It does not need options. The dashed curve "Merton (returns)" of the smile tab shows the smile that history alone would justify.
@@ -54,19 +62,6 @@ Days are treated as independent, so a turbulent period can be read as a series o
 GARCH
 Estimated on past returns only (GJR-GARCH with Student-t shocks). On average the implied volatility is above the volatility realized afterwards (variance risk premium), but a GARCH forecast can be higher just after a shock.
 """
-
-
-def price_history(ticker: str, allow_download: bool) -> pd.Series | None:
-    """Daily closes, from the local file or from Yahoo."""
-    path = DATA / f"{ticker.replace('^', '')}_daily.csv"
-    if allow_download:
-        # Yahoo's end date is exclusive.
-        history = download_history(ticker, date.today() - timedelta(days=3650), date.today() + timedelta(days=1))
-        history.index = history.index.tz_localize(None)
-        save_snapshot(history.reset_index(), path)
-    if not path.exists():
-        return None
-    return pd.read_csv(path, index_col=0, parse_dates=True)["Close"].dropna()
 
 
 def analyse_options(chain: pd.DataFrame) -> dict:
@@ -90,6 +85,10 @@ def analyse_options(chain: pd.DataFrame) -> dict:
     out["errors"]["SABR"] = sabr_errors
     if out["ssvi"] is not None:
         out["errors"]["SSVI"] = ssvi_errors
+        # What the pricing tab needs; the calibrated models are passed on, not refitted.
+        out["market"] = StockMarket(out["ticker"], pd.Timestamp(out["quote_time"]), out["spot"],
+                                    float(chain["rate"].iloc[0]), out["ssvi"], _rmse(ssvi_errors["error"]) / 100,
+                                    quotes=quotes, models=dict(out["models"]))
     return out
 
 
@@ -132,6 +131,10 @@ class VolatilityGUI:
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill=tk.BOTH, expand=True, padx=10, pady=(0, 10))
         self._build_smile_tab()
+        self.lab = ModelLab(self.tabs, self._chart)
+        self.tabs.add(self.lab, text="Model lab")
+        self.pricing = ModelPricing(self.tabs, self._run, self._chart, self._textbox, self._write)
+        self.tabs.add(self.pricing, text="Pricing with the models")
         self.surface_figure, self.surface_canvas = self._chart(self._tab("Surface & local volatility"))
         frame = self._tab("Merton on past returns")
         self.merton_text = self._textbox(frame, 14)
@@ -142,7 +145,8 @@ class VolatilityGUI:
         notes = self._textbox(self._tab("Notes"), 40, font=("Helvetica", 14))
         self._write(notes, NOTES)
 
-        snapshots = sorted(DATA.glob("*_options_*.csv"), key=lambda p: p.stat().st_mtime)
+        # The latest SPY snapshot if there is one, otherwise the latest of any ticker.
+        snapshots = sorted(DATA.glob("*_options_*.csv"), key=lambda p: (p.name.startswith("SPY_"), p.stat().st_mtime))
         if snapshots:
             self._open(snapshots[-1])
         else:
@@ -237,26 +241,32 @@ class VolatilityGUI:
 
         self._run(work, f"Calibrating {path.name}…")
 
-    def _run(self, work, message):
-        for button in self.buttons:
+    def _run(self, work, message, done=None):
+        """Run ``work`` in the thread; ``done(result)`` replaces the normal display."""
+        for button in (*self.buttons, self.pricing.button):
             button.config(state=tk.DISABLED)
         self.years_box.config(state=tk.DISABLED)
         self.status.config(text=message)
-        self._poll(self._executor.submit(work))
+        self._poll(self._executor.submit(work), done)
 
-    def _poll(self, future):
+    def _poll(self, future, done):
         if not future.done():
-            self.root.after(80, self._poll, future)
+            self.root.after(80, self._poll, future, done)
             return
-        for button in self.buttons:
+        for button in (*self.buttons, self.pricing.button):
             button.config(state=tk.NORMAL)
         self.years_box.config(state="readonly")
         try:
-            self.results = future.result()
+            result = future.result()
         except Exception as exc:
             self.status.config(text="")
             messagebox.showerror("Volatility models", str(exc))
             return
+        if done is not None:
+            self.status.config(text="")
+            done(result)
+            return
+        self.results = result
         self.show()
 
     # -- display ------------------------------------------------------------
@@ -265,7 +275,9 @@ class VolatilityGUI:
         self.ticker.set(r["ticker"])
         self._draw_merton()
         self._draw_garch()
+        self.pricing.load(r.get("market"))
         if "options_error" in r:
+            self.lab.clear()
             self.status.config(text=f"{r['ticker']}: past returns only, no usable option quotes")
             self.expiry_box.config(values=[])
             self.expiry.set("")
@@ -279,6 +291,7 @@ class VolatilityGUI:
         labels = [f"{row.expiry}  ({row.maturity * 365:.0f} days)" for row in r["atm"].itertuples()]
         self.expiry_box.config(values=labels)
         self.expiry_box.current(min(4, len(labels) - 1))
+        self.lab.load(r)
         self.draw_smile()
         self._draw_surface()
 

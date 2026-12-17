@@ -12,7 +12,7 @@ L sqrt(v) = sigma_loc, and the model is pure local volatility.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -44,6 +44,33 @@ class SimulatedPaths:
         i, j = self._index(start), self._index(end)
         ratio = np.exp(self.log_moneyness[j] - self.log_moneyness[i])
         return _smile(ratio, k, self.times[j] - self.times[i])
+
+
+@dataclass(frozen=True, eq=False)
+class LSV:
+    """Calibrated LSV model, ready to be simulated by ``basket_models``."""
+
+    heston: Heston                 # its vol of variance already includes the mixing
+    times: np.ndarray
+    leverage: list
+    surface: SSVISurface
+    settings: dict
+
+    def factor(self, k, t):
+        """L at log-forward-moneyness ``k`` and time ``t`` (constant over a step)."""
+        step = int(np.clip(np.searchsorted(self.times, t, side="right") - 1, 0, len(self.leverage) - 1))
+        return np.interp(k, *self.leverage[step])
+
+    def shifted(self, size):
+        """Same Heston dynamics, leverage recalibrated on the shifted surface."""
+        return calibrate_lsv(self.surface.shifted(size), **self.settings)
+
+
+def calibrate_lsv(surface, heston, maturity, mixing=0.5, n_steps=100, n_paths=40_000, seed=7) -> LSV:
+    """Find the leverage that makes the LSV model reprice ``surface``."""
+    paths = simulate_lsv(surface, heston, maturity, mixing, n_steps, n_paths, seed)
+    settings = dict(heston=heston, maturity=maturity, mixing=mixing, n_steps=n_steps, n_paths=n_paths, seed=seed)
+    return LSV(replace(heston, xi=mixing * heston.xi), paths.times, paths.leverage, surface, settings)
 
 
 def _smile(terminal, k, maturity):

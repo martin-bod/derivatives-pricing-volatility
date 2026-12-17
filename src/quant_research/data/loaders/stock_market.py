@@ -10,18 +10,23 @@ used when a new one cannot.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 import quant_research
+from quant_research.data.providers.yfinance import download_history
 from quant_research.data.providers.yfinance_options import (
     download_option_chain, load_option_snapshot, save_snapshot,
 )
+from quant_research.models.volatility.fourier import MODELS, calibrate
 from quant_research.models.volatility.implied import build_smiles, thin_smiles
 from quant_research.models.volatility.local_vol import SSVISurface, calibrate_ssvi
+from quant_research.models.volatility.lsv import calibrate_lsv
+from quant_research.pricing.basket_models import Asset
 
 DATA = Path(quant_research.__file__).resolve().parents[2] / "00_Data" / "raw"
 
@@ -30,6 +35,10 @@ US_LARGE_CAPS = {
     "AAPL": "Apple", "GOOGL": "Alphabet", "MSFT": "Microsoft", "NVDA": "Nvidia", "AMZN": "Amazon",
     "META": "Meta", "AVGO": "Broadcom", "TSLA": "Tesla", "BRK-B": "Berkshire Hathaway", "LLY": "Eli Lilly",
 }
+
+# Every model that can be simulated. SABR is absent: it describes one maturity at a
+# time, not a path. GARCH too: it is fitted on past returns, not on option prices.
+PRICING_MODELS = ("Black-Scholes", "Local volatility", "Merton", "Heston", "Bates", "LSV")
 
 MIN_EXPIRIES, MIN_LAST_MATURITY, MAX_RMSE = 3, 0.75, 0.03
 
@@ -45,11 +54,43 @@ class StockMarket:
     surface: SSVISurface
     rmse: float
     warning: str = ""
+    quotes: pd.DataFrame | None = None
+    models: dict = field(default_factory=dict)  # calibrated on demand
 
     @property
     def last_maturity(self):
         """Longest quoted maturity; the surface is extrapolated beyond it."""
         return float(self.surface.maturities[-1])
+
+    def model(self, name):
+        """Merton, Heston or Bates calibrated on all the quotes, once."""
+        if name not in self.models:
+            if self.quotes is None:
+                raise ValueError("option quotes are required to calibrate a model.")
+            self.models[name] = calibrate(MODELS[name], self.quotes)
+        return self.models[name]
+
+    def asset(self, maturity, model="Local volatility", rate=None, mixing=0.5):
+        """``Asset`` for ``basket_models`` under one of ``PRICING_MODELS``.
+
+        All of them share the same forward; Black-Scholes uses the at-the-money
+        volatility of ``maturity``. ``mixing`` only concerns the LSV model.
+        """
+        if model not in PRICING_MODELS:
+            raise ValueError(f"model must be one of {PRICING_MODELS}.")
+        inputs = self.for_note(maturity)
+        carry = inputs["risk_free_rate"] - inputs["dividend_yield"]
+        base = Asset(inputs["volatility"], (self.rate if rate is None else rate) - carry)
+        if model == "Black-Scholes":
+            return base
+        if model == "Local volatility":
+            return replace(base, surface=inputs["surface"])
+        if model == "LSV":
+            key = ("LSV", maturity, mixing)
+            if key not in self.models:
+                self.models[key] = calibrate_lsv(inputs["surface"], self.model("Heston"), maturity, mixing)
+            return replace(base, model=self.models[key])
+        return replace(base, model=self.model(model))
 
     def for_note(self, maturity):
         """Keyword arguments of ``note_pde`` and ``note_mc`` for this maturity.
@@ -77,7 +118,7 @@ def calibrate_stock(chain: pd.DataFrame) -> StockMarket:
     if rmse > MAX_RMSE:
         raise ValueError(f"the volatility surface does not fit the quotes (error {100 * rmse:.1f} points)")
     return StockMarket(str(chain["ticker"].iloc[0]), pd.Timestamp(chain["quote_time"].iloc[0]),
-                       spot, float(chain["rate"].iloc[0]), surface, rmse)
+                       spot, float(chain["rate"].iloc[0]), surface, rmse, quotes=quotes)
 
 
 def load_stock(ticker: str, refresh: bool = False, folder: Path = DATA) -> StockMarket:
@@ -103,3 +144,51 @@ def load_stock(ticker: str, refresh: bool = False, folder: Path = DATA) -> Stock
                          "market is open (15:30-22:00 Paris time).") from exc
     save_snapshot(chain, Path(folder) / f"{ticker}_options_{chain['quote_time'].iloc[0][:10]}.csv")
     return market
+
+
+def price_history(ticker: str, allow_download: bool, folder: Path = DATA) -> pd.Series | None:
+    """Daily closes, from the local file or from Yahoo."""
+    path = Path(folder) / f"{ticker.replace('^', '')}_daily.csv"
+    if allow_download:
+        # Yahoo's end date is exclusive.
+        history = download_history(ticker, date.today() - timedelta(days=3650), date.today() + timedelta(days=1))
+        history.index = history.index.tz_localize(None)
+        save_snapshot(history.reset_index(), path)
+    if not path.exists():
+        return None
+    return pd.read_csv(path, index_col=0, parse_dates=True)["Close"].dropna()
+
+
+def load_closes(tickers, years: int = 1, folder: Path = DATA) -> pd.DataFrame:
+    """Daily closes of several stocks on their common dates, one column each.
+
+    A local file is used when Yahoo cannot be reached.
+    """
+    columns = {}
+    for ticker in tickers:
+        try:
+            columns[ticker] = price_history(ticker, True, folder)
+        except Exception:  # offline: yesterday's file is enough for a correlation
+            columns[ticker] = price_history(ticker, False, folder)
+        if columns[ticker] is None:
+            raise ValueError(f"No price history for {ticker}.")
+    closes = pd.DataFrame(columns).dropna()
+    closes = closes[closes.index > closes.index[-1] - pd.DateOffset(years=years)]
+    if len(closes) < 60:
+        raise ValueError("The price histories have too few dates in common.")
+    return closes
+
+
+def historical_correlation(closes: pd.DataFrame) -> np.ndarray:
+    """Correlation of daily log-returns."""
+    return np.log(closes).diff().dropna().corr().to_numpy()
+
+
+def basket_assets(stocks, maturity, model="Local volatility", mixing=0.5):
+    """Common rate and one ``Asset`` per stock, for ``basket_models``.
+
+    Snapshots may have been taken on different days. The first rate is used for
+    all of them and each dividend yield is adjusted to keep its own forward.
+    """
+    rate = stocks[0].rate
+    return rate, [stock.asset(maturity, model, rate, mixing) for stock in stocks]
