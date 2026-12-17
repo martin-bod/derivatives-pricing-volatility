@@ -52,7 +52,7 @@ class CBPricingGUI:
 
     def __init__(self, root):
         self.root = root
-        self.root.title("Convertible Bond Pricing GUI - BS, Binomial, Trinomial, PDE")
+        self.root.title("Convertible Bonds — Pricing & Greeks")
         self.root.geometry("1300x900")
 
         self.notebook = ttk.Notebook(root)
@@ -341,9 +341,7 @@ class CBPricingGUI:
             self.results_text.delete(1.0, tk.END)
 
             results = f"""
-{'=' * 60}
 CONVERTIBLE BOND PRICING RESULTS
-{'=' * 60}
 
 Model: {model}
 
@@ -378,10 +376,9 @@ MARKET METRICS:
   Conversion Premium (%):         {self._format_metric(metrics['conversion_premium_pct'], '%')}
   Premium over Parity:            {self._format_metric(metrics['premium_over_parity'])}
 
-{'=' * 60}
             """
 
-            self.results_text.insert(tk.END, results)
+            self.results_text.insert(tk.END, results.strip())
             self.results_text.config(state=tk.DISABLED)
 
         except Exception as e:
@@ -505,7 +502,7 @@ MARKET METRICS:
         for widget in frame.winfo_children():
             widget.destroy()
 
-        fig = Figure(figsize=(7, 5), dpi=100)
+        fig = Figure(figsize=(7, 5), dpi=100, layout="constrained")
         ax = fig.add_subplot(111)
 
         for label, y_values, style in series:
@@ -518,7 +515,6 @@ MARKET METRICS:
         ax.set_title(title, fontsize=11, fontweight="bold")
         ax.legend(fontsize=9)
         ax.grid(True, alpha=0.3)
-        fig.tight_layout()
 
         canvas = FigureCanvasTkAgg(fig, master=frame)
         canvas.draw()
@@ -654,7 +650,7 @@ CS01:   {point_greeks['cs01']:>12.4f}
             cb_values = [p["convertible_bond_value"] for p in prices]
             colors = ["tab:blue", "tab:green", "tab:red", "tab:purple"]
 
-            fig = Figure(figsize=(10, 6), dpi=100)
+            fig = Figure(figsize=(10, 6), dpi=100, layout="constrained")
             ax = fig.add_subplot(111)
 
             bars = ax.bar(CB_PRICING_MODELS, cb_values, color=colors, alpha=0.8,
@@ -670,6 +666,7 @@ CS01:   {point_greeks['cs01']:>12.4f}
                 f"Vol={params['volatility']*100:.0f}%, Credit Spread={params['credit_spread']*100:.1f}%"
             )
             ax.grid(axis="y", alpha=0.3)
+            ax.margins(y=0.12)
 
             metrics = self._compute_cb_metrics(prices[0], params)
             if metrics["bond_floor"] is not None:
@@ -698,7 +695,7 @@ other three -- it has no early-conversion feature, so it is expected to
 differ systematically, not just by discretization error.
             """
             stats_label = ttk.Label(self.canvas_frame, text=stats_text, justify=tk.LEFT)
-            stats_label.pack(pady=5)
+            stats_label.pack(side=tk.BOTTOM, pady=5, before=canvas.get_tk_widget())
 
         except Exception as e:
             messagebox.showerror("Comparison Error", f"Error comparing models: {str(e)}")
@@ -753,7 +750,7 @@ differ systematically, not just by discretization error.
             trinomial_errors = [abs(p - reference) for p in trinomial_prices]
             pde_errors = [abs(p - reference) for p in pde_prices]
 
-            fig = Figure(figsize=(12, 6), dpi=100)
+            fig = Figure(figsize=(12, 6), dpi=100, layout="constrained")
 
             ax1 = fig.add_subplot(121)
             ax1.plot(steps_range, binomial_prices, "o-", markersize=3, linewidth=1, label="Binomial")
@@ -779,7 +776,6 @@ differ systematically, not just by discretization error.
                 "Binomial / Trinomial / PDE converge to each other "
                 "(Black-Scholes excluded -- different model)"
             )
-            fig.tight_layout()
 
             for widget in self.conv_canvas_frame.winfo_children():
                 widget.destroy()

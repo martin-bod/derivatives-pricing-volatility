@@ -24,8 +24,8 @@ class OptionPricingGUI:
 
     def __init__(self, root):
         self.root = root
-        self.root.title("Option Pricing GUI - BS, Binomial, Trinomial, Monte Carlo, PDE")
-        self.root.geometry("1200x800")
+        self.root.title("Vanilla Options — Pricing & Greeks")
+        self.root.geometry("1200x860")
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
@@ -99,7 +99,7 @@ class OptionPricingGUI:
 
         # Price button
         ttk.Button(input_frame, text="Calculate Price",
-                   command=self._calculate_single_price).grid(row=4, column=4, columnspan=2, pady=10, sticky=tk.W)
+                   command=self._calculate_single_price).grid(row=5, column=4, columnspan=2, pady=10, sticky=tk.W)
 
         # Bottom area split in two: Results (left) | Greeks (right)
         bottom_pane = ttk.PanedWindow(self.pricing_frame, orient=tk.HORIZONTAL)
@@ -124,7 +124,7 @@ class OptionPricingGUI:
         self.greeks_status_label = ttk.Label(greeks_button_bar, text="")
         self.greeks_status_label.pack(side=tk.LEFT, padx=10)
 
-        self.greeks_text = tk.Text(greeks_frame, height=7, state=tk.DISABLED)
+        self.greeks_text = tk.Text(greeks_frame, height=8, state=tk.DISABLED)
         self.greeks_text.pack(fill=tk.X, padx=5, pady=(0, 5))
 
         self.greeks_notebook = ttk.Notebook(greeks_frame)
@@ -361,9 +361,7 @@ class OptionPricingGUI:
             self.results_text.delete(1.0, tk.END)
 
             results = f"""
-{'='*60}
 OPTION PRICING RESULTS
-{'='*60}
 
 Model: {model}
 Option Type: {option_type.upper()}
@@ -382,10 +380,9 @@ PARAMETERS:
 RESULTS:
   Option Price:      {price:.6f}
 
-{'='*60}
             """
 
-            self.results_text.insert(tk.END, results)
+            self.results_text.insert(tk.END, results.strip())
             self.results_text.config(state=tk.DISABLED)
 
         except Exception as e:
@@ -484,7 +481,7 @@ RESULTS:
         for widget in frame.winfo_children():
             widget.destroy()
 
-        fig = Figure(figsize=(7, 5), dpi=100)
+        fig = Figure(figsize=(7, 5), dpi=100, layout="constrained")
         ax = fig.add_subplot(111)
 
         for label, y_values, style in series:
@@ -497,7 +494,6 @@ RESULTS:
         ax.set_title(title, fontsize=11, fontweight="bold")
         ax.legend(fontsize=9)
         ax.grid(True, alpha=0.3)
-        fig.tight_layout()
 
         canvas = FigureCanvasTkAgg(fig, master=frame)
         canvas.draw()
@@ -651,7 +647,7 @@ Rho:    {point_greeks['rho']:>12.6f}
             # Create comparison plot
             colors = ["tab:blue", "tab:green", "tab:red", "tab:orange", "tab:purple"]
 
-            fig = Figure(figsize=(10, 6), dpi=100)
+            fig = Figure(figsize=(10, 6), dpi=100, layout="constrained")
             ax = fig.add_subplot(111)
 
             bars = ax.bar(models, prices, color=colors, alpha=0.7, edgecolor="black", linewidth=2)
@@ -668,6 +664,7 @@ Rho:    {point_greeks['rho']:>12.6f}
                         f"Spot={params['spot']:.2f}, Strike={params['strike']:.2f}, " +
                         f"Vol={params['volatility']*100:.1f}%", fontsize=12, fontweight='bold')
             ax.grid(axis='y', alpha=0.3)
+            ax.margins(y=0.12)
 
             # Clear previous canvas
             for widget in self.canvas_frame.winfo_children():
@@ -695,7 +692,7 @@ Comparison Statistics:
             """
 
             stats_label = ttk.Label(self.canvas_frame, text=stats_text, justify=tk.LEFT)
-            stats_label.pack(pady=5)
+            stats_label.pack(side=tk.BOTTOM, pady=5, before=canvas.get_tk_widget())
 
         except Exception as e:
             messagebox.showerror("Comparison Error", f"Error comparing models: {str(e)}")
@@ -776,7 +773,7 @@ Comparison Statistics:
                 pde_errors.append(abs(pde_price - bs_price))
 
             # Create convergence plot
-            fig = Figure(figsize=(12, 6), dpi=100)
+            fig = Figure(figsize=(12, 6), dpi=100, layout="constrained")
 
             # Price convergence
             ax1 = fig.add_subplot(121)
@@ -801,7 +798,6 @@ Comparison Statistics:
             ax2.legend(fontsize=10)
             ax2.grid(True, alpha=0.3, which='both')
 
-            fig.tight_layout()
 
             # Clear previous canvas
             for widget in self.conv_canvas_frame.winfo_children():

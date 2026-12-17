@@ -145,7 +145,8 @@ class VolatilityGUI:
         notes = self._textbox(self._tab("Notes"), 40, font=("Helvetica", 14))
         self._write(notes, NOTES)
 
-        snapshots = sorted(DATA.glob("*_options_*.csv"), key=lambda p: p.stat().st_mtime)
+        # The latest SPY snapshot if there is one, otherwise the latest of any ticker.
+        snapshots = sorted(DATA.glob("*_options_*.csv"), key=lambda p: (p.name.startswith("SPY_"), p.stat().st_mtime))
         if snapshots:
             self._open(snapshots[-1])
         else:

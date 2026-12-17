@@ -1,14 +1,17 @@
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "quant-research"
-version = "0.1.0"
-description = "Python-based quantitative research in financial markets."
+version = "1.0.0"
+description = "Equity derivatives in Python: pricing, volatility calibration, hedging and P&L."
 readme = "README.md"
 requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = ["numpy", "scipy", "pandas", "matplotlib", "pillow", "yfinance"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
