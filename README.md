@@ -34,7 +34,7 @@ See the [installation guide](docs/INSTALLATION.md) for Windows, the macOS applic
 
 ## Applications
 
-The menu shows a preview of each application and opens it in its own window. Each one can also be started directly:
+The menu shows a preview of each application and opens it in its own window. In every application, keeping the pointer on the name of a parameter for two seconds shows what it means. Each one can also be started directly:
 
 | Command | Application |
 |---|---|

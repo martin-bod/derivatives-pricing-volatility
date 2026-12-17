@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.pricing.convertible_bonds.pricing import price_convertible_bond
 from quant_research.pricing.convertible_bonds.bond import price_fixed_rate_bond
 from quant_research.pricing.convertible_bonds.binomial import price_convertible_bond_binomial
@@ -69,6 +70,7 @@ class CBPricingGUI:
         self._setup_pricing_tab()
         self._setup_comparison_tab()
         self._setup_convergence_tab()
+        HelpBubbles(root)
 
     # ------------------------------------------------------------------
     # Shared helpers

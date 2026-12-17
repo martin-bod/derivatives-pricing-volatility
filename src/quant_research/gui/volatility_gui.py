@@ -14,6 +14,7 @@ from matplotlib.figure import Figure
 
 from quant_research.data.loaders.stock_market import DATA, latest_quotes, price_history, recent_closes
 from quant_research.data.providers.yfinance_options import load_option_snapshot
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.gui.volatility_tabs import TICKERS, ModelLab, ModelPricing, StockBar
 from quant_research.models.volatility.fourier import MODELS, calibrate, fit_errors
 from quant_research.models.volatility.garch import fit_garch
@@ -136,6 +137,7 @@ class VolatilityGUI:
         self.garch_figure, self.garch_canvas = self._chart(frame)
         notes = self._textbox(self._tab("Notes"), 40, font=("Helvetica", 14))
         self._write(notes, NOTES)
+        HelpBubbles(root)
         self._open_default()
 
     # -- widgets ------------------------------------------------------------

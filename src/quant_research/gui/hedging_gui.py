@@ -10,6 +10,7 @@ import pandas as pd
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 
 from quant_research.data.loaders.stock_market import US_LARGE_CAPS, price_history
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.gui.structured_products_gui import PROTECTIONS, _ProductTab
 from quant_research.portfolio.note_hedging import hedge_note
 from quant_research.portfolio.option_hedging import (
@@ -295,17 +296,6 @@ class BacktestTab(_HedgeTab):
         self.payoff_canvas.draw_idle()
 
 
-AUTOCALL_PARAMETERS = (
-    ("Volatility used to hedge", "What the bank expects. \"Realized volatility\" is what the stock then does."),
-    ("Barrier shift (points)", "The bank charges and hedges as if the barrier were lower: with a barrier of 80, a shift of 3 means 77. "
-                               "Losses near the barrier shrink, but the client pays a higher price."),
-    ("Maximum hedge (x notional)", "The most shares the bank may hold: 2 is twice the notional. Used alone, it can make the worst "
-                                   "losses larger."),
-    ("Costs (bps)", "Paid on each purchase or sale of shares. 1 bp is 0.01%: with 2 bps, trading 100,000 costs 20."),
-    ("Path shown: rank (%)", "Only chooses the path drawn below: 0 is the worst P&L, 50 the median, 100 the best."),
-)
-
-
 class AutocallTab(_HedgeTab):
     first_chart, second_chart = "One path", "All paths"
     PATHS = 2000
@@ -323,20 +313,6 @@ class AutocallTab(_HedgeTab):
                               ("Costs (bps)", "cost", "2"), ("Path shown: rank (%)", "rank", "0")])
         self._action()
         ttk.Button(self.status.master, text="New random paths", command=self._new_paths).pack(side=tk.RIGHT)
-        self._explain(AUTOCALL_PARAMETERS)
-
-    def _explain(self, parameters):
-        """Box between the results and the charts: what the main inputs mean."""
-        self.result_text.config(height=9)
-        box = ttk.LabelFrame(self.charts.master, text="What the parameters mean")
-        box.pack(fill=tk.X, pady=(6, 0), before=self.charts)
-        box.columnconfigure(1, weight=1)
-        texts = []
-        for row, (name, meaning) in enumerate(parameters):
-            ttk.Label(box, text=name, font=("Helvetica", 12, "bold")).grid(row=row, column=0, sticky=tk.NW, padx=(8, 12), pady=1)
-            texts.append(ttk.Label(box, text=meaning, font=("Helvetica", 12), justify=tk.LEFT))
-            texts[-1].grid(row=row, column=1, sticky=tk.W, pady=1)
-        box.bind("<Configure>", lambda event: [text.config(wraplength=max(event.width - 250, 200)) for text in texts])
 
     def _new_paths(self):
         self.seed += 1
@@ -428,6 +404,7 @@ class HedgingGUI:
         for frame, title in ((self.vanilla, "Vanilla options"), (self.backtest, "Backtest"),
                              (self.autocall, "Autocall"), (notes, "Notes")):
             self.notebook.add(frame, text=title)
+        HelpBubbles(root)
         self.vanilla.calculate()
         self.autocall.calculate()
 

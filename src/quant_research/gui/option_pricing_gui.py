@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.pricing.vanilla.black_scholes import black_scholes_price
 from quant_research.pricing.vanilla.binomial import binomial_option_price
 from quant_research.pricing.vanilla.trinomial import trinomial_option_price
@@ -42,6 +43,7 @@ class OptionPricingGUI:
         self._setup_pricing_tab()
         self._setup_comparison_tab()
         self._setup_convergence_tab()
+        HelpBubbles(root)
 
     def _setup_pricing_tab(self):
         """Setup single model pricing tab."""
