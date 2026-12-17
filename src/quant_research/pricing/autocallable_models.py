@@ -364,7 +364,8 @@ def note_mc(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_s
     Returns a dict: ``price``, ``standard_error``, ``call_probability`` (one per
     observation date; the last one is a redemption at maturity above the
     trigger), ``expected_life``, ``breach_probability``, ``loss_probability``,
-    ``average_redemption_if_loss``, ``total_received`` and ``life`` (per path).
+    ``average_redemption_if_loss``, ``total_received``, ``life`` and ``loss`` (per
+    path).
     """
     _validate_market(spot, risk_free_rate, volatility, dividend_yield, issuer_spread)
     if np.ndim(spot) != 0:
@@ -376,36 +377,51 @@ def note_mc(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_s
     n = 2 * half
     continuous = note.monitoring == "continuous"
     log_h, carry = np.log(note.protection_barrier), risk_free_rate - dividend_yield
-    x = np.full(n, np.log(spot))
-    hit = np.full(n, bool(breached) and continuous)
-    if continuous:
-        hit |= x <= log_h
+
+    def observations():
+        x = np.full(n, np.log(spot))
+        hit = np.full(n, bool(breached) and continuous)
+        if continuous:
+            hit |= x <= log_h
+        previous = 0.0
+        for date in note.times:
+            steps = 1 if surface is None else max(int(np.ceil((date - previous) * steps_per_year)), 1)
+            dt = (date - previous) / steps
+            for j in range(steps):
+                z = rng.standard_normal(half)
+                z = np.concatenate([z, -z])
+                if surface is None:
+                    variance = volatility**2 * dt
+                else:
+                    grid = np.linspace(x.min() - 1e-9, x.max() + 1e-9, 400)
+                    variance = np.interp(x, grid, surface.local_vol(np.exp(grid), previous + (j + 0.5) * dt)) ** 2 * dt
+                new = x + carry * dt - 0.5 * variance + np.sqrt(variance) * z
+                if continuous:
+                    gap = np.maximum(x - log_h, 0.0) * np.maximum(new - log_h, 0.0)
+                    hit |= rng.random(n) < np.exp(-2.0 * gap / variance)
+                x = new
+            previous = date
+            yield np.exp(x), hit
+
+    return settle_note(note, observations(), n, risk_free_rate + issuer_spread, missed_coupons)
+
+
+def settle_note(note: Note, observations, n_paths, discount_rate, missed_coupons=0):
+    """Apply the term sheet to simulated paths.
+
+    ``observations`` yields, for each date, the observed level and whether a
+    continuously monitored barrier has been touched (one value per path). The
+    second half of the paths must be the antithetic copy of the first half.
+    """
+    n, half = n_paths, n_paths // 2
+    continuous = note.monitoring == "continuous"
     alive = np.ones(n, dtype=bool)
     missed = np.full(n, missed_coupons if note.memory else 0)
     value, received, life = np.zeros(n), np.zeros(n), np.full(n, note.maturity)
     call_probability = np.zeros(len(note.times))
-    previous = 0.0
 
-    for i, date in enumerate(note.times):
-        steps = 1 if surface is None else max(int(np.ceil((date - previous) * steps_per_year)), 1)
-        dt = (date - previous) / steps
-        for j in range(steps):
-            z = rng.standard_normal(half)
-            z = np.concatenate([z, -z])
-            if surface is None:
-                variance = volatility**2 * dt
-            else:
-                grid = np.linspace(x.min() - 1e-9, x.max() + 1e-9, 400)
-                variance = np.interp(x, grid, surface.local_vol(np.exp(grid), previous + (j + 0.5) * dt)) ** 2 * dt
-            new = x + carry * dt - 0.5 * variance + np.sqrt(variance) * z
-            if continuous:
-                gap = np.maximum(x - log_h, 0.0) * np.maximum(new - log_h, 0.0)
-                hit |= rng.random(n) < np.exp(-2.0 * gap / variance)
-            x = new
-        previous = date
-
-        level = np.exp(x)
-        discount = np.exp(-(risk_free_rate + issuer_spread) * date)
+    for i, (date, (level, hit)) in enumerate(zip(note.times, observations)):
+        discount = np.exp(-discount_rate * date)
         pays = alive & (level >= note.coupon_barriers[i])
         flow = np.where(pays, note.coupon * (1 + missed), 0.0)
         if note.memory:
@@ -434,4 +450,5 @@ def note_mc(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_s
         "average_redemption_if_loss": float(redemption[loss].mean()) if loss.any() else np.nan,
         "total_received": received,
         "life": life,
+        "loss": loss,
     }

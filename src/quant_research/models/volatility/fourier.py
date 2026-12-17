@@ -11,7 +11,7 @@ form added back, so the integrand left to integrate is small and smooth.
 
 from __future__ import annotations
 
-from dataclasses import astuple, dataclass, fields
+from dataclasses import astuple, dataclass, fields, replace
 
 import numpy as np
 import pandas as pd
@@ -65,6 +65,13 @@ class _Model:
         k = np.asarray(k, dtype=float)
         side = np.where(k >= 0, "call", "put")
         return implied_volatility(self.price(1.0, np.exp(k), maturity, 1.0, side), 1.0, np.exp(k), maturity, 1.0, side)
+
+    def shifted(self, size):
+        """Move the volatility level by ``size``; for Heston and Bates, the
+        initial and the long-run volatilities together. Jumps do not change."""
+        if hasattr(self, "v0"):
+            return replace(self, v0=(np.sqrt(self.v0) + size) ** 2, theta=(np.sqrt(self.theta) + size) ** 2)
+        return replace(self, volatility=self.volatility + size)
 
     def parameters(self):
         return pd.Series(dict(zip((f.name for f in fields(self)), astuple(self))))
