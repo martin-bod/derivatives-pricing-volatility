@@ -53,6 +53,7 @@ reproduction de produits UBS propriétaires.
 |---|---|
 | `pricing/barrier_models.py` | Barrières : formule fermée Reiner-Rubinstein, PDE Crank-Nicolson, Monte Carlo avec pont brownien (Black-Scholes, Merton, Heston, volatilité locale), Greeks |
 | `pricing/digital_models.py` | Digitales : prix et Greeks analytiques, réplication par call spread, correction de skew |
+| `pricing/autocallable_models.py` | Reverse convertibles, Athena, Phoenix (un sous-jacent) : PDE et Monte Carlo, volatilité plate ou locale, Greeks, coupon équitable, probabilités de rappel et de perte |
 | `pricing/structured_products.py` | Payoffs contractuels et Monte Carlo simple |
 
 Les trois moteurs de barrière sont comparés entre eux et à QuantLib dans
@@ -65,8 +66,9 @@ par an. La GUI affiche Vega par point de vol, Rho pour 1 % et Theta par jour.
 
 Double-cliquer sur `Structured Products.app`, ou lancer
 `python run_gui_Structured_Products.py` depuis la racine du dépôt. La GUI a un
-onglet **Barrier options**, un onglet **Digital options** et des notes sur les
-modèles. Les autocallables complets et les modèles LSV ne sont pas implémentés.
+onglet **Barrier options**, un onglet **Digital options**, un onglet **Reverse
+convertibles & autocalls** et des notes sur les modèles. Les produits worst-of
+et le pricing d'autocallables sous LSV ne sont pas implémentés.
 
 Exemple d'import :
 
@@ -95,6 +97,8 @@ Le monitoring de barrière est discret sur les observations fournies.
 
 - `Barrier_Options/README.md`
 - `Digital_Options/README.md`
+- `Reverse_Convertibles/Reverse_Convertibles.ipynb`
+- `Autocallables/Autocallables.ipynb`
 - `Binary_Structures/README.md`
 - `Multi_Asset_Exo/README.md`
 

@@ -7,8 +7,8 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 | Section | Covered | In progress |
 |---|---|---|
 | [01 Vanilla Options](01_Vanilla_Options) | Black-Scholes, binomial and trinomial trees, Monte Carlo, Crank-Nicolson PDE, model comparison | Payoffs, Greeks and implied volatility notebooks |
-| [02 Convertible Bonds](02_Convertible_Bonds) | Binomial, trinomial and PDE pricing, model comparison | Greeks, arbitrage and relative value notebooks |
-| [03 Structured Products](03_Structured_Products) | Barrier and digital options: closed forms, PDE, Monte Carlo, Greeks, replication | Reverse convertibles, autocallables, multi-asset products |
+| [02 Convertible Bonds](02_Convertible_Bonds) | Simple convertible: binomial, trinomial and PDE pricing, model comparison | – |
+| [03 Structured Products](03_Structured_Products) | Barrier and digital options, reverse convertibles, Athena and Phoenix autocallables: closed forms, PDE, Monte Carlo, Greeks, replication | Multi-asset (worst-of) products |
 | [04 Volatility Models](04_Volatility_Models) | Implied volatility surface, GARCH, SABR, Merton, Heston, Bates, Dupire local volatility, local-stochastic volatility | – |
 | 05 Hedging and P&L | Engines for dynamic delta hedging and P&L attribution of convertible bonds | Notebooks and GUI |
 
@@ -35,7 +35,7 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 |---|---|
 | `python run_gui_Vanilla_Options.py` | Vanilla options |
 | `python run_cb_gui.py` | Convertible bonds |
-| `python run_gui_Structured_Products.py` | Barrier and digital options |
+| `python run_gui_Structured_Products.py` | Barrier and digital options, reverse convertibles, autocallables |
 | `python run_gui_Volatility_Models.py` | Smile calibration, volatility surface, Merton on past returns, GARCH |
 
 The `.app` files are macOS shortcuts to the same commands. They expect a Python environment in `~/venvs/quant_research`.

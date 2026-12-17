@@ -54,7 +54,7 @@ Vous avez demandé :
 - Montre convergence binomial/trinomial vers BS
 
 ### 4. Script de lancement
-📁 `run_gui.py`
+📁 `run_gui_Vanilla_Options.py`
 - Script exécutable simple pour lancer l'application
 
 ### 5. Tests
@@ -121,7 +121,7 @@ price_tri = trinomial_option_price(100, 100, 1, 0.05, 0.2, steps=100)
 
 ### Lancer le GUI
 ```bash
-python run_gui.py
+python run_gui_Vanilla_Options.py
 ```
 
 ## Architecture du code
@@ -146,7 +146,7 @@ tests/
 └── test_trinomial.py                 # Tests trinomial (NEW)
 
 [Racine]
-├── run_gui.py                        # Launcher GUI (NEW)
+├── run_gui_Vanilla_Options.py                        # Launcher GUI (NEW)
 ├── GUI_README.md                     # Doc GUI (NEW)
 └── IMPLEMENTATION_SUMMARY.md         # Ce fichier (NEW)
 ```
@@ -169,7 +169,7 @@ python -m pytest tests/test_trinomial.py -v
 
 Lancer le GUI :
 ```bash
-python run_gui.py
+python run_gui_Vanilla_Options.py
 ```
 
 ## Notes techniques
