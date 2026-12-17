@@ -11,7 +11,7 @@ eta (1 + |rho|) <= 2, 0 < gamma <= 1/2. Both are enforced by the calibration.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -48,6 +48,13 @@ class SSVISurface:
         t = np.concatenate([[0.0], self.maturities])
         object.__setattr__(self, "_theta", PchipInterpolator(t, np.concatenate([[0.0], self.thetas])))
         object.__setattr__(self, "_log_carry", np.concatenate([[0.0], np.log(np.asarray(self.forwards) / self.spot)]))
+
+    def shifted(self, size):
+        """Move the one-year ATM volatility by ``size`` and the others in proportion.
+
+        Scaling, unlike a parallel shift, keeps the total variance increasing.
+        """
+        return replace(self, thetas=self.thetas * (1.0 + size / float(self.implied_vol_k(0.0, 1.0))) ** 2)
 
     def theta(self, t):
         """ATM total variance; constant forward variance after the last pillar."""

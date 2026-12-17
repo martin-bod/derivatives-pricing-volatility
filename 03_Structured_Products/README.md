@@ -57,7 +57,8 @@ reproduction de produits UBS propriétaires.
 | `pricing/structured_products.py` | Payoffs contractuels et Monte Carlo simple |
 
 Les trois moteurs de barrière sont comparés entre eux et à QuantLib dans
-`tests/test_barrier_models.py`. Aucun modèle n'est calibré sur un marché.
+`tests/test_barrier_models.py`. Seuls les reverse convertibles et autocalls
+peuvent être calibrés sur un marché, depuis la GUI.
 
 Unités des moteurs : Vega pour 1,00 de volatilité, Rho pour 1,00 de taux, Theta
 par an. La GUI affiche Vega par point de vol, Rho pour 1 % et Theta par jour.
@@ -67,7 +68,12 @@ par an. La GUI affiche Vega par point de vol, Rho pour 1 % et Theta par jour.
 Double-cliquer sur `Structured Products.app`, ou lancer
 `python run_gui_Structured_Products.py` depuis la racine du dépôt. La GUI a un
 onglet **Barrier options**, un onglet **Digital options**, un onglet **Reverse
-convertibles & autocalls** et des notes sur les modèles. Les produits worst-of
+convertibles & autocalls** et des notes sur les modèles. Ce dernier onglet
+propose dix grandes actions américaines : la surface de volatilité, les
+dividendes implicites et le taux viennent alors de Yahoo Finance
+(`data/loaders/stock_market.py`). Le spread de l'émetteur reste à saisir. Les
+cotations ne sont fiables que pendant la séance américaine (15h30-22h, heure de
+Paris) ; sinon, le dernier instantané valide est réutilisé. Les produits worst-of
 et le pricing d'autocallables sous LSV ne sont pas implémentés.
 
 Exemple d'import :

@@ -157,6 +157,10 @@ class LocalVolSurface:
     _WING = 0.5
     _MIN_VOL, _MAX_VOL = 0.02, 2.0
 
+    def shifted(self, size):
+        """Same surface with the ATM volatility moved by ``size``."""
+        return replace(self, atm_volatility=self.atm_volatility + size)
+
     def _forward(self, maturity):
         return self.spot * np.exp((self.risk_free_rate - self.dividend_yield) * maturity)
 

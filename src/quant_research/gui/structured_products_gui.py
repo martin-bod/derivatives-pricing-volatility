@@ -10,6 +10,7 @@ import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from matplotlib.figure import Figure
 
+from quant_research.data.loaders.stock_market import US_LARGE_CAPS, load_stock
 from quant_research.pricing.autocallable_models import (
     athena,
     fair_coupon,
@@ -66,6 +67,8 @@ NOTE_UNITS = {
     "credit": (1.0, "per 1% of issuer spread"),
 }
 NOTE_PRODUCTS = ("Reverse convertible", "Athena (autocall)", "Phoenix (autocall)")
+MANUAL = "Manual inputs"
+STOCKS = {MANUAL: None, **{f"{name} ({ticker})": ticker for ticker, name in US_LARGE_CAPS.items()}}
 PROTECTIONS = {"At maturity only": "maturity", "Continuous": "continuous"}
 
 MARKET_FIELDS = [
@@ -103,6 +106,8 @@ Athena: coupons accumulate and are paid only when the note is called. Phoenix: c
 At maturity, if never called: 100%, or S_T / S_0 if the protection barrier is breached.
 Price and Greeks: finite differences. Call and loss probabilities: Monte Carlo on the same model. These probabilities are risk-neutral, not forecasts.
 Issuer spread: every flow is discounted at rate + spread, because the note is a debt of the issuer. Fair coupon: the coupon that makes the note worth 100% minus the seller's margin.
+Underlying: pick one of ten large US stocks to price on Yahoo option quotes. The whole volatility surface (SSVI) is calibrated and turned into a local volatility; the dividend yield comes from the forward implied by put-call parity; the rate is the 13-week T-bill. Beyond the longest listed option (about two years) the volatility is extrapolated. Quotes are only reliable while the US market is open (15:30-22:00 Paris time): otherwise the last good snapshot is used.
+The issuer spread is not a market input: enter it yourself. On a calibrated surface, vega moves the one-year volatility by one point and the other maturities in proportion.
 With a skew, the local volatility model is used. It is known to flatten the future smile, which matters for autocallables: the price is a reference, not a quote.
 
 GREEKS
@@ -143,31 +148,33 @@ class _ProductTab(ttk.Frame):
 
     def _group(self, title, fields):
         box = ttk.LabelFrame(self.inputs, text=title)
-        box.pack(fill=tk.X, pady=(0, 8))
+        box.pack(fill=tk.X, pady=(0, 5))
         for row, (label, key, default) in enumerate(fields):
             self.vars[key] = tk.StringVar(value=default)
-            ttk.Label(box, text=label).grid(row=row, column=0, sticky=tk.W, padx=6, pady=3)
-            ttk.Entry(box, textvariable=self.vars[key], width=10).grid(row=row, column=1, sticky=tk.E, padx=6, pady=3)
+            ttk.Label(box, text=label).grid(row=row, column=0, sticky=tk.W, padx=6, pady=1)
+            ttk.Entry(box, textvariable=self.vars[key], width=10).grid(row=row, column=1, sticky=tk.E, padx=6, pady=1)
         box.columnconfigure(0, weight=1)
         return box
 
     def _choices(self, title, fields):
         box = ttk.LabelFrame(self.inputs, text=title)
-        box.pack(fill=tk.X, pady=(0, 8))
+        box.pack(fill=tk.X, pady=(0, 5))
         boxes = {}
         for row, (label, key, values) in enumerate(fields):
             self.vars[key] = tk.StringVar(value=values[0])
-            ttk.Label(box, text=label).grid(row=row, column=0, sticky=tk.W, padx=6, pady=3)
+            ttk.Label(box, text=label).grid(row=row, column=0, sticky=tk.W, padx=6, pady=1)
             boxes[key] = ttk.Combobox(box, textvariable=self.vars[key], values=values, state="readonly", width=20)
-            boxes[key].grid(row=row, column=1, sticky=tk.E, padx=6, pady=3)
+            boxes[key].grid(row=row, column=1, sticky=tk.E, padx=6, pady=1)
         box.columnconfigure(0, weight=1)
         return boxes
 
     def _action(self):
         self.button = ttk.Button(self.inputs, text="Calculate price & Greeks", command=self.calculate)
         self.button.pack(fill=tk.X, pady=4)
-        self.status = ttk.Label(self.inputs, text="")
-        self.status.pack(anchor=tk.W)
+        footer = ttk.Frame(self.inputs)
+        footer.pack(fill=tk.X)
+        self.status = ttk.Label(footer, text="")
+        self.status.pack(side=tk.LEFT)
 
     def _numbers(self, *keys):
         values = {}
@@ -269,7 +276,7 @@ class BarrierTab(_ProductTab):
             box.pack_forget()
             if name in visible:
                 options = {"before": self.button} if hasattr(self, "button") else {}
-                box.pack(fill=tk.X, pady=(0, 8), **options)
+                box.pack(fill=tk.X, pady=(0, 5), **options)
 
     def read(self):
         contract = self._numbers("spot", "strike", "barrier", "maturity", "risk_free_rate",
@@ -443,12 +450,16 @@ class NoteTab(_ProductTab):
         super().__init__(parent)
         self.result_text.config(height=15)
         self.outcome_figure, self.outcome_canvas = self._chart("Scenarios (risk-neutral)")
+        self._stocks = {}  # ticker -> StockMarket, filled by the worker thread
+        stock = self._choices("Underlying", [("Stock", "stock", tuple(STOCKS))])["stock"]
+        stock.bind("<<ComboboxSelected>>", lambda _event: self._stock_changed())
+        self._refresh = False
         boxes = self._choices("Contract", [
             ("Product", "product", NOTE_PRODUCTS),
             ("Barrier observed", "monitoring", tuple(PROTECTIONS)),
         ])
         boxes["product"].bind("<<ComboboxSelected>>", lambda _event: self._refresh_groups())
-        self._group("Terms (levels in % of initial)", [
+        self.terms_group = self._group("Terms (levels in % of initial)", [
             ("Maturity (years)", "maturity", "5"), ("Observations per year", "frequency", "1"),
             ("Coupon (% per year)", "coupon", "8"), ("Protection barrier", "barrier", "60")])
         self.autocall_group = self._group("Autocall", [
@@ -457,26 +468,51 @@ class NoteTab(_ProductTab):
         self.phoenix_group = self._group("Phoenix coupon", [("Coupon barrier", "coupon_barrier", "70")])
         self.memory = tk.BooleanVar(value=True)
         ttk.Checkbutton(self.phoenix_group, text="Memory", variable=self.memory).grid(
-            row=1, column=0, sticky=tk.W, padx=6, pady=3)
-        self._group("Market", [
+            row=1, column=0, sticky=tk.W, padx=6, pady=1)
+        market = self._group("Market", [
             ("Spot (% of initial)", "spot", "100"), ("Volatility (ATM)", "volatility", "0.22"),
             ("Skew (dσ/dlnK), 0 = flat", "skew", "-0.15"), ("Risk-free rate", "risk_free_rate", "0.03"),
             ("Dividend yield", "dividend_yield", "0.02"), ("Issuer spread", "issuer_spread", "0.01"),
             ("Seller margin (%)", "margin", "2")])
+        # These four come from the option quotes when a stock is selected.
+        entries = [w for w in market.winfo_children() if isinstance(w, ttk.Entry)]
+        self.quoted_entries = dict(zip(("volatility", "skew", "risk_free_rate", "dividend_yield"), entries[1:5]))
+        self._manual_values = {}
         self._action()
+        self.refresh_button = ttk.Button(self.status.master, text="Refresh Yahoo quotes", command=self._refresh_quotes)
+        self.refresh_button.pack(side=tk.RIGHT)
         self.vars["product"].set(NOTE_PRODUCTS[1])
         self._refresh_groups()
+        self._stock_changed(calculate=False)
+
+    def _stock_changed(self, calculate=True):
+        manual = STOCKS[self.vars["stock"].get()] is None
+        if manual:
+            for key, value in self._manual_values.items():
+                self.vars[key].set(value)
+            self._manual_values = {}
+        elif not self._manual_values:
+            self._manual_values = {key: self.vars[key].get() for key in self.quoted_entries}
+        for entry in self.quoted_entries.values():
+            entry.config(state=tk.NORMAL if manual else tk.DISABLED)
+        self.refresh_button.config(state=tk.DISABLED if manual else tk.NORMAL)
+        if calculate:
+            self.calculate()
+
+    def _refresh_quotes(self):
+        self._refresh = True
+        self.calculate()
 
     def _refresh_groups(self):
         product = self.vars["product"].get()
         # Re-packed after the terms, in order.
-        anchor = self.autocall_group.master.winfo_children()[1]
+        anchor = self.terms_group
         self.autocall_group.pack_forget()
         self.phoenix_group.pack_forget()
         if product != NOTE_PRODUCTS[0]:
-            self.autocall_group.pack(fill=tk.X, pady=(0, 8), after=anchor)
+            self.autocall_group.pack(fill=tk.X, pady=(0, 5), after=anchor)
         if product == NOTE_PRODUCTS[2]:
-            self.phoenix_group.pack(fill=tk.X, pady=(0, 8), after=self.autocall_group)
+            self.phoenix_group.pack(fill=tk.X, pady=(0, 5), after=self.autocall_group)
 
     def read(self):
         product = self.vars["product"].get()
@@ -498,21 +534,31 @@ class NoteTab(_ProductTab):
             else:
                 note = phoenix(**kwargs, memory=self.memory.get(),
                                coupon_barrier=self._numbers("coupon_barrier")["coupon_barrier"] / 100)
-        market = self._numbers("spot", "volatility", "risk_free_rate", "dividend_yield", "issuer_spread")
+        ticker = STOCKS[self.vars["stock"].get()]
+        market = self._numbers("spot", "issuer_spread")
+        if ticker is None:
+            market |= self._numbers("volatility", "risk_free_rate", "dividend_yield")
         market["spot"] /= 100
-        if market["spot"] <= 0 or market["volatility"] <= 0:
+        if market["spot"] <= 0 or market.get("volatility", 1.0) <= 0:
             raise ValueError("Spot and volatility must be positive.")
-        extra = self._numbers("skew", "margin")
+        extra = self._numbers("margin") | ({"skew": 0.0} if ticker else self._numbers("skew"))
+        refresh, self._refresh = self._refresh, False
         if extra["skew"]:
             market["surface"] = LocalVolSurface(1.0, market["risk_free_rate"], market["dividend_yield"],
                                                 market["volatility"], extra["skew"])
         return {"product": product, "note": note, "market": market, "frequency": terms["frequency"],
-                "target": 1 - extra["margin"] / 100}
+                "ticker": ticker, "refresh": refresh, "target": 1 - extra["margin"] / 100}
 
     def compute(self, inputs):
-        note, market = inputs["note"], inputs["market"]
+        note, market, ticker = inputs["note"], inputs["market"], inputs["ticker"]
+        stock = None
+        if ticker:
+            if inputs["refresh"] or ticker not in self._stocks:
+                self._stocks[ticker] = load_stock(ticker, inputs["refresh"])
+            stock = self._stocks[ticker]
+            market = market | stock.for_note(note.maturity)
         grid_size = dict(space_steps=600, steps_per_year=50)
-        results = {"point": note_pde(note, greeks=True, **market, **grid_size),
+        results = {"stock": stock, "market": market, "point": note_pde(note, greeks=True, **market, **grid_size),
                    "mc": note_mc(note, n_paths=50_000, steps_per_year=50, **market)}
         try:
             # A new issue is struck today, hence spot = 100% of the initial level.
@@ -525,10 +571,10 @@ class NoteTab(_ProductTab):
         return results
 
     def show(self, inputs, results):
-        note, mc = inputs["note"], results["mc"]
+        note, mc, market, stock = inputs["note"], results["mc"], results["market"], results["stock"]
         spot, price = 100 * inputs["market"]["spot"], 100 * results["point"]["price"]
         never_called = 1 - mc["call_probability"].sum()
-        model = "Local volatility (skew)" if "surface" in inputs["market"] else "Flat volatility"
+        model = "Local volatility (skew)" if "surface" in market else "Flat volatility"
         fair = results["fair"]
         if not isinstance(fair, str):
             fair = f"{100 * fair * inputs['frequency']:.2f}% per year for a value of {100 * inputs['target']:g}% at issue"
@@ -541,6 +587,8 @@ class NoteTab(_ProductTab):
                  f"Expected life {mc['expected_life']:.2f}y | never called {never_called:.1%} | "
                  f"capital loss {mc['loss_probability']:.1%}"
                  + ("" if np.isnan(loss) else f" (then repaid {100 * loss:.1f}% on average)")]
+        if stock:
+            lines[1:2] = self._stock_lines(stock, note, market)
         self._write("\n".join(lines))
 
         levels = {100 * note.protection_barrier: "tab:red"}
@@ -584,6 +632,25 @@ class NoteTab(_ProductTab):
         for ax in (left, right):
             ax.grid(alpha=0.3)
         self.outcome_canvas.draw_idle()
+
+    def _stock_lines(self, stock, note, market):
+        """Summary of the calibrated market; also fills the greyed-out inputs."""
+        maturity, step = note.maturity, 0.01
+        surface = market["surface"]
+        skew = (surface.implied_vol_k(step, maturity) - surface.implied_vol_k(-step, maturity)) / (2 * step)
+        if STOCKS[self.vars["stock"].get()] == stock.ticker:
+            for key, value in (("volatility", market["volatility"]), ("skew", skew),
+                               ("risk_free_rate", market["risk_free_rate"]), ("dividend_yield", market["dividend_yield"])):
+                self.vars[key].set(f"{value:.4f}")
+        initial = stock.spot / market["spot"]
+        lines = [f"{stock.ticker} {stock.spot:.2f} USD, quotes of {stock.quote_time:%Y-%m-%d %H:%M} (New York)  |  "
+                 f"initial {initial:.2f}, protection {initial * note.protection_barrier:.2f}",
+                 f"Local volatility calibrated on options / PDE  |  error {100 * stock.rmse:.2f} vol points"]
+        if maturity > stock.last_maturity + 0.1:
+            lines.append(f"Caution: options stop at {stock.last_maturity:.1f}y, volatility is extrapolated beyond.")
+        if stock.warning:
+            lines.append(f"Caution: {stock.warning}")
+        return lines
 
 
 class StructuredProductsGUI:

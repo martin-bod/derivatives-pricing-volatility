@@ -275,8 +275,8 @@ def note_pde(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_
     """Price, and Greeks on request, by finite differences.
 
     ``spot`` may be an array. ``surface`` is an object with ``local_vol(level,
-    time)`` expressed in the same units as the note (initial level = 1); it
-    replaces the constant volatility. ``breached`` says whether a continuously
+    time)`` expressed in the same units as the note (initial level = 1), and
+    ``shifted(size)`` for the vega; it replaces the constant volatility. ``breached`` says whether a continuously
     monitored barrier has already been touched, ``missed_coupons`` how many
     coupons a memory note still owes.
     Returns a float or an array, or a dict of them when ``greeks`` is true. The
@@ -315,7 +315,7 @@ def note_pde(note: Note, risk_free_rate, volatility, dividend_yield=0.0, issuer_
 
     move = {"sigma": lambda h: volatility + h}
     if surface is not None:
-        move = {"surface": lambda h: replace(surface, atm_volatility=surface.atm_volatility + h)}
+        move = {"surface": surface.shifted}
     result = {
         "price": price,
         "delta": read(x, slope / s),
