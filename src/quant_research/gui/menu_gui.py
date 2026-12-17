@@ -50,6 +50,7 @@ APPLICATIONS = (
         "Smile calibration on real quotes: Merton, Heston, Bates, SABR, SSVI. Local volatility surface, GARCH, "
         "and the price of one product under every model.",
         (("Smile and calibration", "volatility_smile.png"), ("Model lab", "volatility_lab.png"),
+         ("Worst-of under each model", "volatility_pricing.png"),
          ("Surface and local volatility", "volatility_surface.png"), ("GARCH", "volatility_garch.png"))),
     Application(
         "Hedging & P&L", "quant_research.gui.hedging_gui", "05_Hedging_and_PnL",

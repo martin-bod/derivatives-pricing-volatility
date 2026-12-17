@@ -24,9 +24,58 @@ SLIDERS = {
     "jump_volatility": ("Jump std deviation", 0.005, 0.5),
 }
 NO_STOCK = "None"
-STOCKS = {NO_STOCK: None, **{f"{name} ({ticker})": ticker for ticker, name in US_LARGE_CAPS.items()}}
+TICKERS = {"S&P 500 (SPY)": "SPY", **{f"{name} ({ticker})": ticker for ticker, name in US_LARGE_CAPS.items()}}
+STOCKS = {NO_STOCK: None, **TICKERS}
 OPTIONS = {"Call option": "call", "Put option": "put"}
 NOTES = ("Reverse convertible", "Athena (autocall)", "Phoenix (autocall)")
+
+
+class StockBar(ttk.Frame):
+    """Top line of a tab: choose a stock, and everything the tab needs is loaded and computed.
+
+    ``load(refresh=False, path=None)`` is called when a choice is made.
+    """
+
+    def __init__(self, parent, tickers, load, years=False, snapshots=None):
+        super().__init__(parent)
+        self.tickers = tickers
+        ttk.Label(self, text="Stock").pack(side=tk.LEFT, padx=(4, 4))
+        self.stock = tk.StringVar()
+        boxes = [ttk.Combobox(self, textvariable=self.stock, values=tuple(tickers), state="readonly", width=26)]
+        self.period = tk.StringVar(value="5 years")
+        if years:
+            boxes.append(ttk.Combobox(self, textvariable=self.period, state="readonly", width=8,
+                                      values=("2 years", "3 years", "5 years", "10 years")))
+        for box in boxes:
+            box.pack(side=tk.LEFT, padx=(0, 8))
+            box.bind("<<ComboboxSelected>>", lambda _event: self.stock.get() and load())
+        self.refresh = ttk.Button(self, text="Refresh Yahoo data", command=lambda: self.stock.get() and load(refresh=True))
+        self.refresh.pack(side=tk.LEFT)
+        self.boxes, self.buttons = boxes, [self.refresh]
+        if snapshots is not None:
+            self.buttons.append(ttk.Button(self, text="Open snapshot…", command=snapshots))
+            self.buttons[-1].pack(side=tk.LEFT, padx=8)
+        self.status = ttk.Label(self, text="Choose a stock: its data is downloaded from Yahoo.")
+        self.status.pack(side=tk.LEFT, padx=8)
+
+    @property
+    def ticker(self):
+        return self.tickers.get(self.stock.get(), self.stock.get())
+
+    @property
+    def years(self):
+        return int(self.period.get().split()[0])
+
+    def display(self, ticker, years):
+        """Show what is on screen, for example after a failed or a manual load."""
+        self.stock.set(next((name for name, t in self.tickers.items() if t == ticker), ticker))
+        self.period.set(f"{years} years")
+
+    def enable(self, enabled):
+        for box in self.boxes:
+            box.config(state="readonly" if enabled else tk.DISABLED)
+        for button in self.buttons:
+            button.config(state=tk.NORMAL if enabled else tk.DISABLED)
 
 
 class ModelLab(ttk.Frame):
@@ -56,14 +105,6 @@ class ModelLab(ttk.Frame):
     def load(self, results):
         self.smiles, self.atm, self.calibrated = results["smiles"], results["atm"], results["models"]
         self.reset()
-
-    def clear(self):
-        self.smiles = None
-        for child in self.panel.winfo_children():
-            child.destroy()
-        self.error.config(text="")
-        self.figure.clear()
-        self.canvas.draw_idle()
 
     def reset(self):
         if self.smiles is None:
@@ -130,7 +171,7 @@ class ModelPricing(ttk.Frame):
 
     def __init__(self, parent, run, make_chart, make_textbox, write):
         super().__init__(parent)
-        self._run, self._write, self.market = run, write, None
+        self._run, self._write = run, write
         self._stocks, self._closes = {}, {}  # caches, used by the worker thread only
         self.vars = {}
         left = ttk.Frame(self)
@@ -140,8 +181,7 @@ class ModelPricing(ttk.Frame):
         self.text = make_textbox(right, 13)
         self.figure, self.canvas = make_chart(right)
 
-        self.ticker = ttk.Label(left, text="Stock 1: none loaded")
-        self.ticker.pack(anchor=tk.W, pady=(0, 4))
+        self._menu(left, "Stock 1", "stock1", tuple(TICKERS))
         self._menu(left, "Stock 2", "stock2", tuple(STOCKS))
         self._menu(left, "Stock 3", "stock3", tuple(STOCKS))
         self._menu(left, "Basket", "basket", BASKETS)
@@ -167,7 +207,11 @@ class ModelPricing(ttk.Frame):
         ttk.Checkbutton(left, text="Stocks jump together (Merton, Bates)", variable=self.common).pack(anchor=tk.W)
         self.button = ttk.Button(left, text="Price with the models", command=self.calculate)
         self.button.pack(fill=tk.X, pady=4)
+        self.refresh = ttk.Button(left, text="Refresh Yahoo quotes", command=lambda: self.calculate(refresh=True))
+        self.refresh.pack(anchor=tk.E)
         self._refresh()
+        self._write(self.text, "Choose stock 1 and a product, then 'Price with the models'. Add stock 2 and stock 3 for a "
+                               "worst-of or best-of. All models are calibrated on the same quotes: price gaps are model risk.")
 
     def _menu(self, parent, label, key, values):
         row = ttk.Frame(parent)
@@ -192,20 +236,7 @@ class ModelPricing(ttk.Frame):
             if visible:
                 frame.pack(fill=tk.X, before=self.model_fields)
 
-    def load(self, market):
-        """``market`` is the StockMarket of the ticker loaded in the window, or None."""
-        self.market = market
-        self.ticker.config(text="Stock 1: none loaded" if market is None else f"Stock 1: {market.ticker} (loaded above)")
-        self._write(self.text, "Choose a product, then 'Price with the models'. Add stock 2 and stock 3 for a worst-of or "
-                               "best-of. All models are calibrated on the same quotes: price gaps are model risk."
-                    if market is not None else "Load a ticker with usable option quotes first.")
-        self.figure.clear()
-        self.canvas.draw_idle()
-
     def read(self):
-        if self.market is None:
-            raise ValueError("Load a ticker with usable option quotes first.")
-
         def number(key):
             try:
                 return float(self.vars[key].get().replace(",", "."))
@@ -215,14 +246,14 @@ class ModelPricing(ttk.Frame):
         product, maturity = self.vars["product"].get(), number("maturity")
         if not 0 < maturity <= 10:
             raise ValueError("Maturity must lie between 0 and 10 years.")
-        others = [t for t in (STOCKS[self.vars[k].get()] for k in ("stock2", "stock3")) if t]
-        if len({self.market.ticker, *others}) < 1 + len(others):
+        tickers = [t for t in (STOCKS[self.vars[k].get()] for k in ("stock1", "stock2", "stock3")) if t]
+        if len(set(tickers)) < len(tickers):
             raise ValueError("Choose different stocks.")
         names = [name for name, var in self.chosen.items() if var.get()]
         if not names:
             raise ValueError("Choose at least one model.")
-        out = dict(product=product, maturity=maturity, basket=self.vars["basket"].get(), others=others, names=names,
-                   mixing=number("mixing"), common=self.common.get(), market=self.market,
+        out = dict(product=product, maturity=maturity, basket=self.vars["basket"].get(), tickers=tickers, names=names,
+                   mixing=number("mixing"), common=self.common.get(),
                    correlation=number("correlation") if self.vars["correlation"].get().strip() else None)
         if out["mixing"] < 0:
             raise ValueError("The LSV mixing must be non-negative.")
@@ -239,25 +270,25 @@ class ModelPricing(ttk.Frame):
         else:
             make = athena if product == NOTES[1] else phoenix
             out["note"] = make(**terms, first_call=min(1.0, maturity))
-        if out["note"].monitoring == "continuous" and others and out["basket"] == "best-of":
+        if out["note"].monitoring == "continuous" and len(tickers) > 1 and out["basket"] == "best-of":
             raise ValueError("A best-of barrier can only be observed at maturity.")
         out["spread"] = number("spread")
         return out
 
-    def calculate(self):
+    def calculate(self, refresh=False):
         try:
-            inputs = self.read()
+            inputs = self.read() | {"refresh": refresh}
         except ValueError as exc:
             messagebox.showerror("Invalid input", str(exc))
             return
-        self._run(lambda: self.compute(inputs), "Calibrating and pricing with each model…", self.show)
+        self._run(lambda: self.compute(inputs), f"Loading {', '.join(inputs['tickers'])} and pricing with each model…", self.show)
 
     def compute(self, inputs):
-        for t in inputs["others"]:
-            if t not in self._stocks:
-                self._stocks[t] = load_stock(t)
-        stocks = [inputs["market"], *(self._stocks[t] for t in inputs["others"])]
-        tickers = tuple(s.ticker for s in stocks)
+        tickers = tuple(inputs["tickers"])
+        for t in tickers:
+            if inputs["refresh"] or t not in self._stocks:
+                self._stocks[t] = load_stock(t, inputs["refresh"])
+        stocks = [self._stocks[t] for t in tickers]
         correlation = inputs["correlation"]
         if len(stocks) == 1:
             correlation = 1.0

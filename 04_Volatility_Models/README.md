@@ -30,8 +30,8 @@ SPY pour les huit premiers, Apple et Nvidia pour le dernier. Ordre de lecture co
 ## Données
 
 Les instantanés sont dans `00_Data/raw`, qui n'est pas versionné : les données
-Yahoo ne peuvent pas être redistribuées. Après un clonage, télécharger un ticker
-depuis la GUI ou utiliser `LIVE = True` ; les chiffres différeront du cours. Dans chaque notebook d'options,
+Yahoo ne peuvent pas être redistribuées. Après un clonage, choisir une action
+dans un onglet de la GUI pour télécharger ses données ou utiliser `LIVE = True` ; les chiffres différeront du cours. Dans chaque notebook d'options,
 `LIVE = True` télécharge la chaîne du moment. Yahoo renvoie souvent des bids nuls
 hors séance : préférer 15h30-22h, heure de Paris.
 

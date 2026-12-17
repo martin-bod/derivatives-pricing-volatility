@@ -121,29 +121,40 @@ def calibrate_stock(chain: pd.DataFrame) -> StockMarket:
                        spot, float(chain["rate"].iloc[0]), surface, rmse, quotes=quotes)
 
 
-def load_stock(ticker: str, refresh: bool = False, folder: Path = DATA) -> StockMarket:
-    """Today's snapshot if there is one, otherwise a download, otherwise the last good snapshot."""
-    snapshots = sorted(Path(folder).glob(f"{ticker}_options_*.csv"), reverse=True)
+def latest_quotes(ticker: str, analyse, refresh: bool = False, folder: Path = DATA, **download):
+    """``(analyse(chain), warning)`` for the most recent usable option quotes.
+
+    Today's snapshot if there is one, otherwise a download, otherwise the last
+    snapshot that ``analyse`` accepts. A download is saved only if it is usable.
+    """
+    name = ticker.replace("^", "")
+    snapshots = sorted(Path(folder).glob(f"{name}_options_*.csv"), reverse=True)
     today = pd.Timestamp.now(tz="America/New_York").strftime("%Y-%m-%d")
     if not refresh and snapshots and snapshots[0].stem.endswith(today):
         try:
-            return calibrate_stock(load_option_snapshot(snapshots[0]))
+            return analyse(load_option_snapshot(snapshots[0])), ""
         except ValueError:
             pass
     try:
-        chain = download_option_chain(ticker, max_expiries=14, min_days=14, max_days=1000)
-        market = calibrate_stock(chain)
+        chain = download_option_chain(ticker, **download)
+        result = analyse(chain)
     except Exception as exc:  # network or quote problem: an older snapshot is still useful
         for path in snapshots:
             try:
-                market = calibrate_stock(load_option_snapshot(path))
+                return analyse(load_option_snapshot(path)), f"Yahoo quotes not usable now ({exc}): older snapshot used."
             except ValueError:
                 continue
-            return replace(market, warning=f"Yahoo quotes not usable now ({exc}): older snapshot used.")
         raise ValueError(f"No usable option quotes for {ticker}: {exc}. Yahoo quotes are reliable while the US "
                          "market is open (15:30-22:00 Paris time).") from exc
-    save_snapshot(chain, Path(folder) / f"{ticker}_options_{chain['quote_time'].iloc[0][:10]}.csv")
-    return market
+    save_snapshot(chain, Path(folder) / f"{name}_options_{chain['quote_time'].iloc[0][:10]}.csv")
+    return result, ""
+
+
+def load_stock(ticker: str, refresh: bool = False, folder: Path = DATA) -> StockMarket:
+    """One stock calibrated on its most recent usable quotes."""
+    market, warning = latest_quotes(ticker, calibrate_stock, refresh, folder,
+                                    max_expiries=14, min_days=14, max_days=1000)
+    return replace(market, warning=warning)
 
 
 def price_history(ticker: str, allow_download: bool, folder: Path = DATA) -> pd.Series | None:
@@ -159,20 +170,20 @@ def price_history(ticker: str, allow_download: bool, folder: Path = DATA) -> pd.
     return pd.read_csv(path, index_col=0, parse_dates=True)["Close"].dropna()
 
 
-def load_closes(tickers, years: int = 1, folder: Path = DATA) -> pd.DataFrame:
-    """Daily closes of several stocks on their common dates, one column each.
+def recent_closes(ticker: str, folder: Path = DATA) -> pd.Series:
+    """Daily closes downloaded now; the local file when Yahoo cannot be reached."""
+    try:
+        closes = price_history(ticker, True, folder)
+    except Exception:  # offline: yesterday's file is enough for statistics on years
+        closes = price_history(ticker, False, folder)
+    if closes is None:
+        raise ValueError(f"No price history for {ticker}.")
+    return closes
 
-    A local file is used when Yahoo cannot be reached.
-    """
-    columns = {}
-    for ticker in tickers:
-        try:
-            columns[ticker] = price_history(ticker, True, folder)
-        except Exception:  # offline: yesterday's file is enough for a correlation
-            columns[ticker] = price_history(ticker, False, folder)
-        if columns[ticker] is None:
-            raise ValueError(f"No price history for {ticker}.")
-    closes = pd.DataFrame(columns).dropna()
+
+def load_closes(tickers, years: int = 1, folder: Path = DATA) -> pd.DataFrame:
+    """Daily closes of several stocks on their common dates, one column each."""
+    closes = pd.DataFrame({ticker: recent_closes(ticker, folder) for ticker in tickers}).dropna()
     closes = closes[closes.index > closes.index[-1] - pd.DateOffset(years=years)]
     if len(closes) < 60:
         raise ValueError("The price histories have too few dates in common.")

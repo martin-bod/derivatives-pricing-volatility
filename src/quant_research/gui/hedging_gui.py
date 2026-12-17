@@ -31,7 +31,7 @@ One book of options of a single maturity, valued every day at its implied volati
 
 EXPLAINED P&L
 
-Each day: delta, gamma, vega, theta, vanna, volga, carry (interest and dividends), costs, and what is left unexplained. The pieces always add up to the total. Right after a hedge the delta part is zero: what remains is gamma against theta, and vega if the implied volatility moves.
+Each day: delta, gamma, vega, theta, vanna, volga, carry (interest and dividends), costs, and what is left unexplained. The pieces always add up to the total. With a hedge every day the delta line is zero by construction: each day, the shares lose exactly what the delta of the options earns, or the opposite. "Delta detail" gives the two amounts. What remains is gamma against theta, and vega if the implied volatility moves. Hedge less often ("Every ... days", "Delta band") and the delta line is no longer zero.
 Buying a hedged option is a bet that the underlying will move more than its implied volatility says. Selling it is the opposite.
 The unexplained part grows with large moves and close to expiry, where the Greeks change within the day.
 
@@ -184,6 +184,8 @@ class VanillaTab(_HedgeTab):
                  + (f" from {dates[0]:%Y-%m-%d} to {dates[-1]:%Y-%m-%d}" if dates is not None else ""),
                  f"Option value at inception {one.values[0]:.3f} | implied volatility {r['level']:.1%} | realized on this path {r['realized']:.1%}",
                  "", *self._summary(parts)]
+        shares = float(np.sum(one.shares * np.diff(one.spots)))
+        lines += ["", f"Delta detail: options {parts['delta'] - shares:+.3f}, shares of the hedge {shares:+.3f}"]
         if p["ticker"]:
             lines += ["", "The past implied volatility is a proxy, not a quote (see Notes)."]
         self._write("\n".join(lines))
