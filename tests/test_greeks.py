@@ -13,6 +13,7 @@ from quant_research.pricing.vanilla.greeks import (
     black_scholes_theta,
     black_scholes_rho,
     black_scholes_greeks,
+    black_scholes_second_order_greeks,
 )
 
 
@@ -357,3 +358,35 @@ def test_invalid_option_type(params):
 
     with pytest.raises(ValueError, match="Option type must be"):
         black_scholes_greeks(**params, option_type="invalid")
+
+
+@pytest.mark.parametrize("option_type", ["call", "put"])
+@pytest.mark.parametrize("strike", [80.0, 100.0, 130.0])
+def test_second_order_greeks_match_finite_differences(params, option_type, strike):
+    """Vanna, Volga and Charm are derivatives of Delta and Vega."""
+
+    params.update(strike=strike, dividend_yield=0.03)
+    second = black_scholes_second_order_greeks(**params, option_type=option_type)
+
+    def slope(greek, name, step):
+        up, down = (
+            black_scholes_greeks(
+                **{**params, name: params[name] + sign * step},
+                option_type=option_type,
+            )[greek]
+            for sign in (1, -1)
+        )
+        return (up - down) / (2 * step)
+
+    assert second["vanna"] == pytest.approx(slope("delta", "volatility", 1e-4), abs=1e-5)
+    assert second["vanna"] == pytest.approx(slope("vega", "spot", 1e-2), abs=1e-5)
+    assert second["volga"] == pytest.approx(slope("vega", "volatility", 1e-4), abs=1e-3)
+    # Time elapsed reduces the maturity.
+    assert second["charm"] == pytest.approx(-slope("delta", "maturity", 1e-4), abs=1e-5)
+
+
+def test_second_order_greeks_validate_inputs(params):
+    """Invalid inputs are rejected like for the first-order Greeks."""
+
+    with pytest.raises(ValueError, match="Option type must be"):
+        black_scholes_second_order_greeks(**params, option_type="invalid")

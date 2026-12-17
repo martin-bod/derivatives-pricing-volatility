@@ -6,7 +6,7 @@ Pricing, calibration, hedging and P&L explanation of equity derivatives in Pytho
 
 | Section | Covered | In progress |
 |---|---|---|
-| [01 Vanilla Options](01_Vanilla_Options) | Black-Scholes, binomial and trinomial trees, Monte Carlo, Crank-Nicolson PDE, model comparison | Payoffs, Greeks and implied volatility notebooks |
+| [01 Vanilla Options](01_Vanilla_Options) | Payoffs and strategies, Black-Scholes, Greeks (first and second order), implied volatility, binomial and trinomial trees, Monte Carlo, Crank-Nicolson PDE, model comparison | – |
 | [02 Convertible Bonds](02_Convertible_Bonds) | Simple convertible: binomial, trinomial and PDE pricing, model comparison | – |
 | [03 Structured Products](03_Structured_Products) | Barrier and digital options, reverse convertibles, Athena and Phoenix autocallables, worst-of and best-of on two or three stocks: closed forms, PDE, Monte Carlo, Greeks, replication. Notes can be priced on ten large US stocks with Yahoo Finance option quotes | – |
 | [04 Volatility Models](04_Volatility_Models) | Implied volatility surface, GARCH, SABR, Merton, Heston, Bates, Dupire local volatility, local-stochastic volatility, correlated Monte Carlo on several stocks under each model | – |

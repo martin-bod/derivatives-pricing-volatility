@@ -246,3 +246,48 @@ def black_scholes_greeks(
         dividend_yield=dividend_yield,
         option_type=option_type,
     )
+
+
+def black_scholes_second_order_greeks(
+    spot: float,
+    strike: float,
+    maturity: float,
+    risk_free_rate: float,
+    volatility: float,
+    dividend_yield: float = 0.0,
+    option_type: str = "call",
+) -> dict[str, float]:
+    """
+    Calculate the second-order Black-Scholes-Merton Greeks beyond Gamma.
+
+    Returns
+    -------
+    dict[str, float]
+        Vanna: change in Delta per 1.00 of volatility (also Vega per unit of spot).
+        Volga: change in Vega per 1.00 of volatility.
+        Charm: change in Delta per calendar year elapsed.
+    """
+
+    # The first-order calculation validates the inputs.
+    vega = _calculate_greeks(
+        spot, strike, maturity, risk_free_rate, volatility, dividend_yield, option_type
+    )["vega"]
+
+    carry = risk_free_rate - dividend_yield
+    total_vol = volatility * np.sqrt(maturity)
+    d1 = (np.log(spot / strike) + (carry + 0.5 * volatility**2) * maturity) / total_vol
+    d2 = d1 - total_vol
+    sign = 1.0 if option_type.lower() == "call" else -1.0
+    discounted_density = np.exp(-dividend_yield * maturity) * norm.pdf(d1)
+
+    charm = (
+        sign * dividend_yield * np.exp(-dividend_yield * maturity) * norm.cdf(sign * d1)
+        - discounted_density
+        * (2.0 * carry * maturity - d2 * total_vol)
+        / (2.0 * maturity * total_vol)
+    )
+    return {
+        "vanna": float(-discounted_density * d2 / volatility),
+        "volga": float(vega * d1 * d2 / volatility),
+        "charm": float(charm),
+    }
