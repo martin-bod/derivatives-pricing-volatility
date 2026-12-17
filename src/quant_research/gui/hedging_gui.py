@@ -10,6 +10,7 @@ import pandas as pd
 from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
 
 from quant_research.data.loaders.stock_market import US_LARGE_CAPS, price_history
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.gui.structured_products_gui import PROTECTIONS, _ProductTab
 from quant_research.portfolio.note_hedging import hedge_note
 from quant_research.portfolio.option_hedging import (
@@ -310,7 +311,6 @@ class AutocallTab(_HedgeTab):
                                ("Drift", "drift", "0.03"), ("Risk-free rate", "rate", "0.03"), ("Dividend yield", "dividend", "0.01")])
         self._group("Hedge", [("Barrier shift (points)", "shift", "0"), ("Maximum hedge (x notional)", "limit", "10"),
                               ("Costs (bps)", "cost", "2"), ("Path shown: rank (%)", "rank", "0")])
-        ttk.Label(self.inputs, text="Rank 0 = worst P&L, 50 = median, 100 = best").pack(anchor=tk.W)
         self._action()
         ttk.Button(self.status.master, text="New random paths", command=self._new_paths).pack(side=tk.RIGHT)
 
@@ -404,6 +404,7 @@ class HedgingGUI:
         for frame, title in ((self.vanilla, "Vanilla options"), (self.backtest, "Backtest"),
                              (self.autocall, "Autocall"), (notes, "Notes")):
             self.notebook.add(frame, text=title)
+        HelpBubbles(root)
         self.vanilla.calculate()
         self.autocall.calculate()
 

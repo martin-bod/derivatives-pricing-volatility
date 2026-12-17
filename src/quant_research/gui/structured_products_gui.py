@@ -17,6 +17,7 @@ from quant_research.data.loaders.stock_market import (
     load_closes,
     load_stock,
 )
+from quant_research.gui.help_bubbles import HelpBubbles
 from quant_research.pricing.autocallable_models import (
     athena,
     fair_coupon,
@@ -935,6 +936,7 @@ class StructuredProductsGUI:
         self.notebook.add(self.note_tab, text="Reverse convertibles & autocalls")
         self.notebook.add(self.basket_tab, text="Worst-of & best-of")
         self.notebook.add(notes, text="Model notes")
+        HelpBubbles(root)
         self.barrier_tab.calculate()
         self.digital_tab.calculate()
         self.note_tab.calculate()

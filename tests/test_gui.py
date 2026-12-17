@@ -3,6 +3,7 @@
 import importlib
 import time
 import tkinter as tk
+import tkinter.ttk
 
 import numpy as np
 import pandas as pd
@@ -170,3 +171,54 @@ def test_pricing_tab_chooses_its_first_stock(root, errors):
     tab.vars["stock2"].set("Microsoft (MSFT)")
     with pytest.raises(ValueError, match="different stocks"):
         tab.read()
+
+
+def test_every_parameter_has_a_help_bubble(root, errors, monkeypatch, tmp_path):
+    from quant_research.gui import (
+        cb_pricing_gui, hedging_gui, option_pricing_gui, structured_products_gui, volatility_gui,
+    )
+    from quant_research.gui.help_bubbles import meaning
+
+    monkeypatch.setattr(volatility_gui, "DATA", tmp_path)
+    monkeypatch.setattr(structured_products_gui._ProductTab, "calculate", lambda self: None)
+
+    def names(widget):
+        children = widget.winfo_children()
+        for label, field in zip(children, children[1:]):
+            if label.winfo_class() == "TLabel" and field.winfo_class() in ("TEntry", "TCombobox"):
+                yield label.cget("text")
+        for child in children:
+            if child.winfo_class() == "TCheckbutton":
+                yield child.cget("text")
+            yield from names(child)
+
+    for gui in (option_pricing_gui.OptionPricingGUI, cb_pricing_gui.CBPricingGUI, hedging_gui.HedgingGUI,
+                structured_products_gui.StructuredProductsGUI, volatility_gui.VolatilityGUI):
+        window = tk.Toplevel(root)
+        gui(window)
+        found = list(names(window))
+        assert len(found) > 10
+        assert not [name for name in found if not meaning(name)]
+    assert meaning("Mean reversion κ: 1.933") and meaning("Calculating…") is None
+
+
+def test_help_bubble_waits_then_disappears(root):
+    from quant_research.gui.help_bubbles import HelpBubbles
+
+    root.deiconify()
+    label = tk.ttk.Label(root, text="Costs (bps)")
+    label.pack()
+    root.update()
+    bubbles = HelpBubbles(root, delay=200)
+    label.event_generate("<Enter>")
+    root.update()
+    assert bubbles.bubble is None  # not before the delay
+    wait_until(root, lambda: bubbles.bubble is not None, 10)
+    label.event_generate("<Leave>")
+    root.update()
+    assert bubbles.bubble is None
+    label.event_generate("<Enter>")
+    label.event_generate("<Leave>")
+    time.sleep(0.3)
+    root.update()
+    assert bubbles.bubble is None

@@ -100,7 +100,8 @@ class MenuGUI:
         self.list.pack(fill=tk.X)
         ttk.Label(left, wraplength=280, justify=tk.LEFT, text=(
             "Double-click a line, or press Open. Every application runs on its own: you can open several at once, "
-            "and they stay open when this menu is closed.")).pack(anchor=tk.W, pady=14)
+            "and they stay open when this menu is closed.\n\nIn an application, keep the pointer on the name of a "
+            "parameter for two seconds to read what it means.")).pack(anchor=tk.W, pady=14)
 
         right = ttk.Frame(root, padding=(8, 16, 16, 16))
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
